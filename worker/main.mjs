@@ -182,7 +182,7 @@ export async function ensureWebView() {
   } catch {
     return 'download'
   }
-  await mkdir(dir, { recursive: true })
+  if (!(await mkdir(dir, { recursive: true }).then(() => true, () => false))) return 'webview'
   for (const name of missing) {
     const data = files[WEBVIEW[name][0]]
     if (!data || sha256(data) !== WEBVIEW[name][1]) return 'download'
