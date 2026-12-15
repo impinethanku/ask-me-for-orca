@@ -228,6 +228,10 @@ python3 ~/.ask-popup-orca/app/manage_hooks.py uninstall
 
 </details>
 
+## 의견
+
+버그를 찾았거나 제안 사항이 있으면 [이슈](https://github.com/impinethanku/ask-me-for-orca/issues)를 남겨 주세요.
+
 ## 라이선스
 
 © 2026 impinethanku · [MIT License](LICENSE)
