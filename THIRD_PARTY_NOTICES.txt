@@ -1,13 +1,13 @@
 Third-party notices for Ask Me
 
-Ask Me itself is under the MIT License (see LICENSE). It also includes the files below,
+Ask Me itself is under the MIT License (see LICENSE). It also uses the files below,
 which keep their own licenses.
 
 ================================================================================
 
 Microsoft WebView2 SDK 1.0.2903.40
-Files: popup/wv2/Microsoft.Web.WebView2.Core.dll, popup/wv2/Microsoft.Web.WebView2.WinForms.dll,
-       popup/wv2/WebView2Loader.dll
+Files: Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.WinForms.dll, WebView2Loader.dll
+       (not in this repository: on Windows, Ask Me downloads them from NuGet the first time it runs)
 Source: https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40
 
 Copyright (C) Microsoft Corporation. All rights reserved.

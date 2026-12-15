@@ -129,7 +129,7 @@ The popup and the panel come in English and Korean. The panel follows Orca's lig
 
 ## What stays on your computer
 
-Ask Me makes no network requests of its own. Your answers go to the agent that asked, and these files stay on your computer:
+On Windows, Ask Me downloads Microsoft's WebView2 files from NuGet once, the first time it runs. Apart from that it makes no network requests of its own. Your answers go to the agent that asked, and these files stay on your computer:
 
 | What | Where |
 | --- | --- |
@@ -206,4 +206,4 @@ If you find a bug or have a suggestion, please leave an [issue](https://github.c
 
 © 2026 impinethanku · [MIT License](LICENSE)
 
-Ask Me includes Microsoft WebView2 and the Geist font. Their licenses are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+Ask Me uses Microsoft WebView2 and includes the Geist font. Their licenses are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

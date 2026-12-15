@@ -14,6 +14,7 @@ process.env.ASK_POPUP_HOME = dir
 process.env.ASK_POPUP_CLAUDE_SETTINGS = claude
 process.env.ASK_POPUP_OPENCODE = join(dir, 'opencode')
 process.env.ORCA_USER_DATA_PATH = join(dir, 'orca')
+process.env.ASK_POPUP_WV2_URL = 'http://127.0.0.1:9/none.nupkg' // Never the real download in tests.
 
 await mkdir(old)
 await writeFile(join(old, 'ask_popup.py'), '')
@@ -278,19 +279,31 @@ test('pause applies although another value is wrong', { ...windows, timeout: 600
   }
 })
 
-test('WebView2 files that could not be copied are reported', { ...windows, timeout: 60000 }, async () => {
-  const dll = join(app, 'wv2', 'WebView2Loader.dll')
-  await rm(dll, { force: true })
-  await mkdir(dll, { recursive: true }) // A folder in the way: the copy fails.
+test('WebView2 files that could not be downloaded are reported', { ...windows, timeout: 60000 }, async () => {
+  await rm(join(app, 'wv2'), { recursive: true, force: true })
   const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
   try {
+    await until(async () => ((await worker.request('state')) as any).warning.includes('WebView2'))
     const s: any = await worker.request('state')
     assert.equal(s.problem, '')
-    assert.ok(s.warning.includes('WebView2'))
+    assert.ok(/downloaded|받지 못해/.test(s.warning)) // The language may be Korean, taken from an earlier popup.
   } finally {
     await worker.deactivate()
-    await rm(dll, { recursive: true, force: true })
   }
+})
+
+test('unzip reads stored and deflated entries and skips the rest', { timeout: 20000 }, async () => {
+  const zip = join(dir, 't.zip')
+  const made = spawn('python', ['-c', `import zipfile, sys
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('a/stored.dll', b'one' * 50, zipfile.ZIP_STORED)
+    z.writestr('b/deflated.dll', b'two' * 500, zipfile.ZIP_DEFLATED)
+    z.writestr('c/other.txt', b'x')`, zip], { windowsHide: true })
+  await new Promise((done) => made.on('close', done))
+  const files = main.unzip(await readFile(zip), ['a/stored.dll', 'b/deflated.dll'])
+  assert.equal(files['a/stored.dll'].toString(), 'one'.repeat(50))
+  assert.equal(files['b/deflated.dll'].toString(), 'two'.repeat(500))
+  assert.equal(Object.keys(files).length, 2)
 })
 
 test('the panel is opened by the key in the plugin list', { ...windows, timeout: 60000 }, async () => {
