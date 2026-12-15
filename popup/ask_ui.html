@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+:root{
+  --bg:#1c1c1e; --panel:#232326; --line:#323236; --fg:#ececec; --sub:#9a9aa0;
+  --edge:#55555c; --lw:1.25px; --acc:#ffd23f; --acc-fg:#141414; --code:#2c2c30; --input:#2a2a2d;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);overflow:hidden}
+/* 글꼴: Orca 채팅과 같은 Geist(한글은 맑은 고딕), 14px */
+@font-face{font-family:"Geist";src:url(__GEIST__) format("woff2");font-weight:100 900;font-display:block}
+body{font:14px/1.6 "Geist","Pretendard","Segoe UI","Malgun Gothic","맑은 고딕",sans-serif;display:flex;flex-direction:column;
+  border:1px solid #3a3a3e;border-radius:10px;-webkit-font-smoothing:antialiased}
+::selection{background:rgba(255,210,63,.35)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#4a4a50;border-radius:10px;border:3px solid var(--bg)}
+::-webkit-scrollbar-thumb:hover{background:#606068}
+::-webkit-scrollbar-corner{background:transparent}
+
+header{display:flex;align-items:center;gap:10px;padding:12px 12px 12px 16px;border-bottom:1px solid var(--line);
+  flex:none;user-select:none;cursor:default}
+.av{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-weight:bold;font-size:15px;color:#1a1a1a;flex:none}
+.who{font-weight:bold;font-size:15px;line-height:1.3}
+.sub{font-size:12.5px;color:var(--sub);line-height:1.3}
+.grow{flex:1}
+.x{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--sub);font-size:18px;cursor:pointer;line-height:1;
+  display:flex;align-items:center;justify-content:center;padding:0}
+.x:hover{background:#333338;color:var(--fg)}
+.x:focus:not(:focus-visible){outline:none}
+.x[hidden]{display:none}
+.ic{width:12px;height:12px;display:block;fill:none;stroke:currentColor;stroke-width:var(--lw);stroke-linecap:butt;overflow:visible}
+/* 접은 창: 아바타 하나만 남은 작은 아이콘 */
+#icon{display:none;position:fixed;inset:0;border:0;padding:0;background:transparent;cursor:pointer;align-items:center;justify-content:center}
+#icon:focus:not(:focus-visible){outline:none}
+#iconAv{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:17px;color:#1a1a1a}
+#icon:hover #iconAv{filter:brightness(1.12)}
+body.folded>*:not(#icon){display:none}
+body.folded #icon{display:flex}
+body.folded::after{content:"?";position:fixed;right:4px;top:3px;width:17px;height:17px;border-radius:50%;background:#ff5a4f;color:#fff;
+  font-size:12px;font-weight:bold;line-height:17px;text-align:center;pointer-events:none}
+
+main{flex:1;overflow-y:auto;padding:14px 6px 16px 16px;scrollbar-gutter:stable;min-height:52px}
+main>*:first-child{margin-top:0}
+main>*:last-child{margin-bottom:0}
+p{margin:0 0 .7em}
+h2,h3,h4,h5,h6{margin:.9em 0 .4em;line-height:1.35;color:#fff}
+h2{font-size:1.25em}h3{font-size:1.12em}h4,h5,h6{font-size:1em}
+ul,ol{margin:0 0 .7em;padding-left:1.4em}
+li{margin:.2em 0}
+li>ul,li>ol{margin:.2em 0 0}
+b{color:#fff}
+code{font-family:Consolas,"D2Coding","Malgun Gothic",monospace;font-size:.9em;background:var(--code);
+  color:var(--acc);padding:.1em .35em;border-radius:5px}
+.vis{margin:0 0 .8em;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#141416}
+.vis-cap{font-size:.85em;color:var(--sub);padding:.45em .8em;border-bottom:1px solid var(--line)}
+.vis iframe{display:block;width:100%;height:340px;border:0;background:#fff}
+.vis-miss{padding:.8em;color:var(--sub);font-size:.9em}
+pre{background:#141416;border:1px solid var(--line);padding:.7em .9em;margin:0 0 .8em;border-radius:8px;
+  white-space:pre-wrap;word-break:break-all}
+pre code{background:none;color:#e6e6e6;padding:0}
+.tw{overflow-x:auto;margin:0 0 .9em}
+table{border-collapse:collapse;font-size:.94em}
+th,td{border:1px solid #3c3c42;padding:.4em .7em;vertical-align:top;word-break:keep-all;overflow-wrap:break-word}
+th{background:#2c2c30;color:#fff;white-space:nowrap}
+tbody tr:nth-child(even) td{background:#222225}
+blockquote{margin:0 0 .7em;padding:.15em 0 .15em .9em;border-left:3px solid var(--acc);color:#cfcfd4}
+hr{border:0;border-top:1px solid var(--line);margin:.9em 0}
+.a{color:#8ab4ff;text-decoration:underline;cursor:pointer}
+.a code{color:inherit}
+
+.q{margin-bottom:22px}
+.q:last-child{margin-bottom:0}
+.q>:last-child{margin-bottom:0} /* View only: the last choice's margin would overflow into a scrollbar. */
+.chip{display:inline-block;font-size:12.5px;color:var(--sub);margin-bottom:2px}
+.qt{font-weight:bold;font-size:16px;line-height:1.5;color:#fff;margin-bottom:10px}
+.qt p{margin:0 0 .5em}
+.qt .tw,.qt ul,.qt ol,.qt pre{font-weight:normal;font-size:14px}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--edge);border-radius:8px;
+  margin:6px 0}
+/* Only to read, so it must not look like something to press. */
+div.opt{border:0;padding:0;margin:8px 0}
+div.opt::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--sub);margin:9px 2px 0;flex:none}
+label.opt{cursor:pointer}
+label.opt:hover{border-color:#7a7a82;background:#232326}
+.opt.on{border-color:var(--acc);background:rgba(255,210,63,.06)}
+.opt input{margin:4px 0 0;accent-color:var(--acc);width:16px;height:16px;flex:none}
+.ol{font-size:14px}
+.od{font-size:13px;color:var(--sub);line-height:1.5}
+.qe{font-size:12.5px;color:#ff8a80;line-height:1.5;margin:-4px 0 8px;display:none}
+.bad .qe{display:block}
+.bad .opt{border-color:#ff8a80}
+label.lbl{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
+
+footer{flex:none;border-top:1px solid var(--line);padding:12px 16px 14px}
+textarea,input.memo{width:100%;background:var(--input);color:var(--fg);border:1px solid var(--edge);border-radius:8px;
+  font:14px/1.6 "Geist","Pretendard","Segoe UI","Malgun Gothic",sans-serif;padding:9px 11px;outline:none;resize:none}
+textarea:focus,input.memo:focus{border-color:var(--acc)}
+textarea{height:7.4em;display:block}
+textarea.bad{border-color:#ff8a80}
+.atts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.atts:empty{display:none}
+#ansbox:empty+.atts{margin-top:0}
+.att{position:relative;width:68px;height:68px;border-radius:8px;overflow:hidden;background:var(--input);border:1px solid #3a3a3e}
+.att img{width:100%;height:100%;object-fit:cover;display:block}
+.att button{position:absolute;top:3px;right:3px;width:20px;height:20px;border:0;border-radius:50%;
+  background:rgba(0,0,0,.75);color:#fff;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.att .ic{width:8px;height:8px}
+.row{display:flex;align-items:center;gap:8px;margin-top:12px}
+.err{font-size:12.5px;color:#ff8a80;line-height:1.5;margin-top:8px;overflow-wrap:anywhere}
+.err:empty{display:none}
+#ansbox:empty+.atts:empty+.err:empty+.row{margin-top:2px}
+.note{font-size:12.5px;color:var(--sub)}
+.note.test{color:#ff8a80}
+.btn{border:0;border-radius:8px;font:14px "Geist","Pretendard","Segoe UI","Malgun Gothic",sans-serif;padding:8px 16px;cursor:pointer;white-space:nowrap;flex:none}
+.btn[hidden]{display:none}
+.btn2{background:#333338;color:var(--fg)}
+.btn2:hover{background:#3d3d43}
+.btn1{background:var(--acc);color:var(--acc-fg);font-weight:bold}
+.btn1:hover{filter:brightness(1.06)}
+.btn1 small{font-weight:normal;opacity:.7;font-size:12.5px;margin-left:4px}
+
+.sec{font-size:12.5px;font-weight:bold;color:var(--acc);margin:22px 0 8px}
+.sec:first-child{margin-top:0}
+.fld{margin:0 0 14px}
+.fl{display:block;color:var(--fg);margin:0 0 4px}
+.fh{font-size:12.5px;color:var(--sub);line-height:1.5;margin-top:4px}
+.fe{font-size:12.5px;color:#ff8a80;line-height:1.5;margin-top:4px}
+.fe:empty{display:none}
+.fr{display:flex;align-items:center;gap:8px}
+input.memo.num{width:96px;flex:none}
+input.memo.bad,textarea.bad,select.bad{border-color:#ff8a80}
+textarea.list{height:3.4em;font-size:14px;line-height:1.45;padding:6px 10px}
+select{background:var(--input);color:var(--fg);border:1px solid #3a3a3e;border-radius:8px;
+  font:14px "Geist","Pretendard","Segoe UI","Malgun Gothic",sans-serif;padding:7px 9px;outline:none}
+select:focus{border-color:var(--acc)}
+.chk{display:flex;gap:10px;align-items:flex-start;cursor:pointer;margin:0 0 14px}
+.chk input{margin:4px 0 0;accent-color:var(--acc);width:16px;height:16px;flex:none}
+.box{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 14px;background:var(--panel)}
+.state{display:flex;gap:8px;align-items:flex-start;font-weight:bold;color:#fff}
+.dot{width:9px;height:9px;border-radius:50%;flex:none;margin-top:7px}
+.dot.all{background:#7bd88f}.dot.partial,.dot.other{background:var(--acc)}.dot.none,.dot.error{background:#ff8a80}
+.box .fh{margin-top:6px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btn.sm{padding:6px 12px;font-size:13.5px}
+.btn:disabled{opacity:.45;cursor:default}
+.tell{border-left:3px solid var(--acc);padding:2px 0 2px 10px;margin:0 0 14px;color:#cfcfd4}
+.notice{border-radius:8px;padding:9px 12px;margin:0 0 16px;background:rgba(123,216,143,.1);border:1px solid rgba(123,216,143,.45);overflow-wrap:anywhere}
+.notice.error{background:rgba(255,138,128,.08);border-color:rgba(255,138,128,.5)}
+.note.dirty{color:var(--acc)}
+.path{font-size:12.5px;color:var(--sub);overflow-wrap:anywhere}
+.box.hero{padding:12px 14px;margin-bottom:6px}
+.box.hero .state{font-size:15px}
+.live{display:flex;gap:8px;align-items:baseline;margin-top:8px;font-size:13px;color:var(--sub)}
+.live .tag{flex:none;font-size:12px;border:1px solid #4a4a50;border-radius:5px;padding:0 6px;color:var(--sub)}
+.live.ok{color:#cfe9d4}.live.ok .tag{border-color:rgba(123,216,143,.6);color:#7bd88f}
+.fr.pick>input{flex:1;min-width:0}
+.fr.side{align-items:stretch}
+.fr.side>textarea{flex:1;min-width:0;height:auto;min-height:3.4em}
+.ctl{display:flex;gap:6px;flex:none}
+.fr.side .ctl{flex-direction:column;width:150px}
+.fr.pick .ctl select.apps{width:150px}
+select.apps{min-width:0}
+.tline .tl{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px}
+.tline .tl input.memo.num{width:60px;height:32px;padding:0 8px;font-size:14px;line-height:normal}
+.tline .tl select.unit{align-self:center;height:32px;padding:0 6px}
+.tline .tl.off{opacity:.45}
+.chk.inl{margin:0}
+.chk.inl input[type=checkbox]{margin-top:8px}
+div.chk.inl{cursor:default}
+.tline{margin:0 0 10px}
+.tline.chg .tl::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--acc)}
+select.unit{flex:none;align-self:stretch}
+.fr.sub,main div.sub{padding-left:26px}
+.fr.sub{margin-top:2px}
+.fr.off{opacity:.45}
+.fs{font-size:13px;color:var(--sub);margin-right:2px}
+.chk.tight{margin:0 0 6px}
+.fld.chg>.fl::after,.fld.chg>.chk>div::after,label.chk.chg>div>div:first-child::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--acc);margin-left:7px;vertical-align:middle}
+details.adv{margin:22px 0 0;border-top:1px solid var(--line);padding-top:10px}
+details.adv>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:10px;padding:4px 0 10px;user-select:none;outline:none}
+details.adv>summary::-webkit-details-marker{display:none}
+details.adv>summary::before{content:"\25B8";color:var(--acc);font-size:12px;width:10px}
+details.adv[open]>summary::before{content:"\25BE"}
+details.adv .st{font-size:12.5px;font-weight:bold;color:var(--acc)}
+details.adv .sh{font-size:12.5px;color:var(--sub)}
+.path.ind{padding-left:12px}
+.box .fl{margin-bottom:6px}
+:lang(ko) .fl,:lang(ko) .fh,:lang(ko) .fe,:lang(ko) .tell,:lang(ko) .notice,:lang(ko) .state,:lang(ko) .chk,:lang(ko) .live,:lang(ko) .sh{word-break:keep-all}
+</style>
+</head>
+<body>
+<header id="hd">
+  <div class="av" id="av"></div>
+  <div><div class="who" id="who"></div><div class="sub" id="sub"></div></div>
+  <div class="grow"></div>
+  <button class="x" id="fold" hidden><svg class="ic" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6H11"/></svg></button>
+  <button class="x" id="x"><svg class="ic" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1L11 11M11 1L1 11"/></svg></button>
+</header>
+<button id="icon"><span id="iconAv"></span></button>
+<main id="main"></main>
+<footer>
+  <div id="ansbox"></div>
+  <div class="atts" id="atts"></div>
+  <div class="err" id="err" role="alert"></div>
+  <div class="row">
+    <span class="note" id="note"></span>
+    <div class="grow"></div>
+    <button class="btn btn2" id="skip"></button>
+    <button class="btn btn1" id="send"><span id="sendLabel"></span><small>Ctrl+Enter</small></button>
+  </div>
+</footer>
+<script>
+var SPEC = __SPEC__;
+var L = SPEC.labels;
+document.documentElement.lang = SPEC.language;
+var SET = SPEC.mode === "settings", VIEW = !!SPEC.view;  // VIEW: another agent's question, answered in its chat.
+function kind(text){ return SPEC.agent ? SPEC.agent + " · " + text : text; }
+document.getElementById("sub").textContent = SET ? L.settings : kind(L.question);
+label(document.getElementById("x"), L.close);
+// Whole device pixels, so thin lines look the same at 125, 150 and 175%.
+function lineWidth(){ var d = window.devicePixelRatio || 1; document.documentElement.style.setProperty("--lw", Math.max(1, Math.round(1.25 * d)) / d + "px"); }
+lineWidth(); window.addEventListener("resize", lineWidth);
+function label(b, text){ b.title = text; b.setAttribute("aria-label", text); }
+document.getElementById("skip").textContent = SET ? L.cancel : L.skip;
+document.getElementById("sendLabel").textContent = SET ? L.save : L.send;
+if (VIEW) { document.getElementById("send").hidden = true; document.getElementById("skip").className = "btn btn1"; }
+var host = (window.chrome && window.chrome.webview) ? window.chrome.webview : null;
+function post(o){ try { if (host) host.postMessage(JSON.stringify(o)); } catch(e){} }
+// 링크·파일 경로를 누르면 창 밖(기본 브라우저·탐색기)에서 연다(2026-11-29)
+document.addEventListener("click", function(ev){
+  var a = ev.target.closest ? ev.target.closest("a[data-open]") : null;
+  if (!a) return;
+  ev.preventDefault(); ev.stopPropagation();
+  post({type: "open", target: a.getAttribute("data-open")});
+}, true);
+function el(t, c, txt){ var e = document.createElement(t); if (c) e.className = c; if (txt != null) e.textContent = txt; return e; }
+function wrapTables(root){
+  var ts = root.querySelectorAll("table");
+  for (var i = 0; i < ts.length; i++){ var w = el("div", "tw"); ts[i].parentNode.insertBefore(w, ts[i]); w.appendChild(ts[i]); }
+}
+
+var who = SPEC.who || "Claude";
+document.getElementById("who").textContent = who;
+var av = document.getElementById("av");
+av.textContent = Array.from(who.trim())[0] || "C";
+av.style.background = SPEC.color || "#ffd23f";
+if (SPEC.test) { var n = document.getElementById("note"); n.textContent = L.test; n.className = "note test"; }
+function awayNote(has){
+  // Typing or picking something keeps the popup open, so the line goes away with it.
+  if (SET || SPEC.test || !SPEC.away_sec) return;
+  var s = SPEC.away_sec, time = (s % 60 ? L.seconds : L.minutes).replace("{n}", s % 60 ? s : s / 60);
+  document.getElementById("note").textContent = has ? "" : L.away_note.replace("{time}", time);
+}
+awayNote(false);
+
+var main = document.getElementById("main");
+var ansbox = document.getElementById("ansbox");
+var images = [];
+var items = [];
+var ta = null;
+
+if (SPEC.mode === "questions") {
+  document.getElementById("sub").textContent = kind(SPEC.questions.length > 1 && !VIEW ? L.questions + " (" + SPEC.questions.length + ")" : L.question);
+  SPEC.questions.forEach(function(q, qi){
+    var box = el("div", "q");
+    if (q.header) box.appendChild(el("div", "chip", q.header));
+    var qt = el("div", "qt"); qt.innerHTML = q.html || ""; wrapTables(qt); box.appendChild(qt);
+    qt.id = "qt" + qi; box.setAttribute("role", "group"); box.setAttribute("aria-labelledby", qt.id);
+    var qe = el("div", "qe", (q.options || []).length ? L.pick_first : L.type_first); qe.setAttribute("role", "alert"); box.appendChild(qe);
+    var inputs = [];
+    (q.options || []).forEach(function(o){
+      var row = el(VIEW ? "div" : "label", "opt");
+      var inp = document.createElement("input");
+      inp.type = q.multiSelect ? "checkbox" : "radio"; inp.name = "q" + qi; inp.value = o.label;
+      inp.addEventListener("change", function(){
+        var all = box.querySelectorAll(".opt");
+        for (var k = 0; k < all.length; k++) all[k].classList.toggle("on", all[k].querySelector("input").checked);
+        clearBad(box);
+      });
+      var t = el("div");
+      t.appendChild(el("div", "ol", o.label));
+      if (o.dhtml) { var d = el("div", "od"); d.innerHTML = o.dhtml; t.appendChild(d); }
+      if (!VIEW) { row.appendChild(inp); inputs.push(inp); }
+      row.appendChild(t); box.appendChild(row);
+    });
+    if (VIEW) { main.appendChild(box); return; }
+    var ml = el("label", "lbl", L.note); ml.htmlFor = "memo" + qi; box.appendChild(ml);
+    var memo = el("input", "memo"); memo.type = "text"; memo.id = ml.htmlFor; box.appendChild(memo);
+    memo.addEventListener("input", function(){ clearBad(box); });
+    main.appendChild(box);
+    items.push({q: q, key: SPEC.indexed ? String(qi) : q.question, inputs: inputs, memo: memo, box: box});
+  });
+} else if (SET) {
+  buildSettings();
+} else {
+  main.innerHTML = SPEC.html || "";
+  wrapTables(main);
+  ansbox.appendChild(el("label", "lbl", L.answer));
+  ansbox.firstChild.style.marginTop = "0";
+  ta = el("textarea"); ta.id = "answer"; ansbox.firstChild.htmlFor = ta.id; ansbox.appendChild(ta);
+  ta.placeholder = L.paste;
+  ta.addEventListener("input", clearText);
+}
+function clearText(){ if (ta.classList.contains("bad")) { ta.classList.remove("bad"); showError(""); } }
+function clearBad(box){ if (box.classList.contains("bad")) { box.classList.remove("bad"); sizeSoon(); } }
+
+function buildSettings(){
+  document.getElementById("x").tabIndex = -1;  // Esc closes; keep the first programmatic focus off the close button.
+  var F = SPEC.form, T = F.text, V = F.values, H = F.hooks, fields = {}, boxes = {};
+  var NUMS = ["WAIT_SEC", "IDLE_SKIP", "AWAY_SEC"], SW = {IDLE_SKIP: 1, AWAY_SEC: 1};
+  var ADV = {ATTACH_DIR: 1, BOARD_SYNC: 1};
+  var parent = main;
+  function add(n){ parent.appendChild(n); return n; }
+  function sec(t){ add(el("div", "sec", t)); }
+  function help(box, key){ if (T[key + "_help"]) box.appendChild(el("div", "fh", T[key + "_help"])); }
+  function errBox(box, key){ var e = el("div", "fe", F.errors[key] || ""); box.appendChild(e); box._err = e; return e; }
+  function watch(inp, key, box){
+    inp.addEventListener(inp.tagName === "SELECT" || inp.type === "checkbox" ? "change" : "input", function(){
+      inp.classList.remove("bad"); if (box && box._err) box._err.textContent = ""; dirty();
+    });
+  }
+  function textInput(key, kind){
+    var inp = kind === "list" ? el("textarea", "list") : el("input", "memo" + (kind === "num" ? " num" : ""));
+    if (inp.tagName === "INPUT") inp.type = "text";
+    inp.value = V[key] == null ? "" : V[key]; inp.id = "f_" + key; inp.spellcheck = false;
+    if (kind === "num") inp.inputMode = "numeric";
+    if (F.errors[key]) inp.classList.add("bad");
+    fields[key] = inp; return inp;
+  }
+  function field(key, kind){
+    var box = el("div", "fld"), lab = el("label", "fl", T[key]); lab.htmlFor = "f_" + key; box.appendChild(lab);
+    box.appendChild(textInput(key, kind));
+    help(box, key); errBox(box, key); watch(fields[key], key, box);
+    boxes[key] = box; add(box); return box;
+  }
+  function unitSel(key){
+    var s = el("select", "unit"); s.id = "f_" + key + "_unit";
+    [["s", T.unit_s], ["m", T.unit_m]].forEach(function(u){ var o = el("option", null, u[1]); o.value = u[0]; s.appendChild(o); });
+    s.value = V[key + "_unit"] || "s"; fields[key + "_unit"] = s; return s;
+  }
+  function timeField(key){
+    // One sentence per setting, the time inside it: "Skip ... after [2][min] without input".
+    var box = el("div", "fld tline"), sw = null, parts = T[key + "_line"].split("{time}");
+    var row = el(SW[key] ? "label" : "div", "chk inl");
+    if (SW[key]) { sw = el("input"); sw.type = "checkbox"; sw.checked = !!V[key + "_on"]; sw.id = "f_" + key + "_on"; row.appendChild(sw); fields[key + "_on"] = sw; }
+    var t = el("div", "tl"), n = textInput(key, "num"), u = unitSel(key);
+    t.appendChild(el("span", null, parts[0])); t.appendChild(n); t.appendChild(u); t.appendChild(el("span", null, parts[1] || ""));
+    row.appendChild(t); box.appendChild(row);
+    errBox(box, key);
+    function sync(){ var on = !sw || sw.checked; n.disabled = u.disabled = !on; t.classList.toggle("off", !on); if (!on) { n.classList.remove("bad"); box._err.textContent = ""; } }
+    if (sw) { sw.addEventListener("change", sync); watch(sw, key, box); }
+    watch(n, key, box); watch(u, key, box); sync();
+    boxes[key] = box; add(box); return box;
+  }
+  function check(key){
+    var row = el("label", "chk"), inp = el("input"); inp.type = "checkbox"; inp.checked = !!V[key]; inp.id = "f_" + key;
+    var t = el("div"); t.appendChild(el("div", null, T[key])); help(t, key);
+    row.appendChild(inp); row.appendChild(t); add(row); fields[key] = inp; boxes[key] = row; watch(inp, key);
+  }
+  function btn(label, cls, fn){ var b = el("button", "btn sm " + cls, label); b.type = "button"; b.onclick = fn; return b; }
+  function act(name, label, primary, where){
+    return btn(label, primary ? "btn1" : "btn2", function(){ post({type: "settings", action: name, values: values(where)}); });
+  }
+  function appName(p){ return String(p).trim().replace(/^"|"$/g, "").split(/[\\\/]/).pop().replace(/\.exe$/i, ""); }
+  function putApp(key, name){
+    name = appName(name); if (!name) return;
+    var f = fields[key];
+    if (f.tagName === "TEXTAREA") {
+      var exe = name + ".exe", lines = f.value.split(/\r?\n/).map(function(x){ return x.trim(); }).filter(Boolean);
+      if (!lines.some(function(x){ return appName(x).toLowerCase() === name.toLowerCase(); })) lines.push(exe);
+      f.value = lines.join("\n");
+    } else f.value = name;
+    f.dispatchEvent(new Event("input"));
+  }
+  function putFolder(key, path){
+    var f = fields[key];
+    if (f.tagName === "TEXTAREA") {
+      var lines = f.value.split(/\r?\n/).map(function(x){ return x.trim(); }).filter(Boolean);
+      if (lines.indexOf(path) < 0) lines.push(path);
+      f.value = lines.join("\n");
+    } else f.value = path;
+    f.dispatchEvent(new Event("input"));
+  }
+  function side(key, controls){
+    // A one-line field gets its buttons on the same row; a list gets them in a column beside it.
+    var box = boxes[key], f = fields[key], r = el("div", "fr " + (f.tagName === "TEXTAREA" ? "side" : "pick"));
+    f.parentNode.insertBefore(r, f); r.appendChild(f);
+    var c = el("div", "ctl"); controls.forEach(function(x){ c.appendChild(x); }); r.appendChild(c);
+  }
+  function pickers(key){
+    var s = el("select", "apps");
+    var first = el("option", null, (F.apps && F.apps.length) ? T.pick_running : T.pick_none); first.value = ""; s.appendChild(first);
+    (F.apps || []).forEach(function(a){ var o = el("option", null, a); o.value = a; s.appendChild(o); });
+    s.disabled = !(F.apps && F.apps.length);
+    s.onchange = function(){ if (s.value) putApp(key, s.value); s.value = ""; };
+    side(key, [s, btn(T.pick_exe, "btn2", function(){ post({type: "pickexe", field: key}); })]);
+  }
+
+  // 1. Status and the next step
+  var notice = null;
+  function noticeEl(){
+    var n = el("div", "notice" + (F.notice.kind === "error" ? " error" : ""), F.notice.text);
+    if (F.notice.detail) n.appendChild(el("div", "path", F.notice.detail));
+    return n;
+  }
+  if (F.notice && F.notice.text && V._from !== "adv") notice = add(noticeEl());
+  var hero = add(el("div", "box hero"));
+  var st = el("div", "state"); st.appendChild(el("span", "dot " + H.level)); st.appendChild(el("span", null, H.title)); hero.appendChild(st);
+  if (H.help) hero.appendChild(el("div", "fh", H.help));
+  var lv = el("div", "live" + (H.live_ok ? " ok" : ""));
+  lv.appendChild(el("span", "tag", T.call_label)); lv.appendChild(el("span", null, H.live)); hero.appendChild(lv);
+  var acts = el("div", "acts");
+  if (H.primary) acts.appendChild(act("install", H.primary, true, "top"));
+  acts.appendChild(act("test", T.preview, !H.primary, "top"));
+  hero.appendChild(acts);
+  hero.appendChild(el("div", "fh", T.preview_help));
+
+  // 2. Everyday settings
+  sec(T.sec_app);
+  field("FOCUS_APP", "line"); pickers("FOCUS_APP");
+  sec(T.sec_skip);
+  field("SKIP_FRONT", "list"); pickers("SKIP_FRONT");
+  field("SKIP_CWD", "list");
+  side("SKIP_CWD", [btn(T.add_folder, "btn2", function(){ post({type: "browse", field: "SKIP_CWD", path: ""}); })]);
+  timeField("IDLE_SKIP");
+  sec(T.sec_time);
+  timeField("WAIT_SEC");
+  timeField("AWAY_SEC");
+  sec(T.sec_general);
+  var lb = el("div", "fld fr"), ll = el("label", "fl", T.LANGUAGE); ll.htmlFor = "f_LANGUAGE"; ll.style.margin = "0 6px 0 0"; lb.appendChild(ll);
+  var sel = el("select"); sel.id = "f_LANGUAGE";
+  F.languages.forEach(function(x){ var o = el("option", null, x.label); o.value = x.value; sel.appendChild(o); });
+  sel.value = V.LANGUAGE; fields.LANGUAGE = sel; boxes.LANGUAGE = lb; lb.appendChild(sel); add(lb); watch(sel, "LANGUAGE");
+  check("OFF");
+
+  // 3. Advanced
+  var det = add(el("details", "adv")), sum = el("summary");
+  sum.appendChild(el("span", "st", T.advanced)); sum.appendChild(el("span", "sh", T.advanced_help)); det.appendChild(sum);
+  parent = det;
+  if (F.notice && F.notice.text && V._from === "adv") notice = add(noticeEl());
+  var hk = add(el("div", "box"));
+  hk.appendChild(el("div", "fl", T.adv_hooks));
+  hk.appendChild(el("div", "path", H.count_line));
+  if (H.error) hk.appendChild(el("div", "fe", H.error));
+  if (H.others.length) { hk.appendChild(el("div", "path", T.hooks_others + ":")); H.others.forEach(function(o){ hk.appendChild(el("div", "path ind", o)); }); }
+  var pf = el("div", "path"); pf.appendChild(document.createTextNode(T.hooks_file + ": "));
+  var pa = el("a", "a", H.settings); pa.setAttribute("data-open", H.settings.replace(/[\\\/][^\\\/]*$/, "")); pf.appendChild(pa); hk.appendChild(pf);
+  hk.appendChild(el("div", "path", F.webview));
+  var ha = el("div", "acts");
+  if (H.secondary) ha.appendChild(act("install", H.secondary, false, "adv"));
+  var un = act("uninstall", T.uninstall, false, "adv"); un.disabled = H.count === 0; ha.appendChild(un);
+  hk.appendChild(ha);
+  hk.appendChild(el("div", "fh", T.hooks_note));
+  var ab = field("ATTACH_DIR", "line"), ai = fields.ATTACH_DIR;
+  ai.parentNode.removeChild(ai);
+  var ar = el("div", "fr"); ar.appendChild(ai);
+  var br = btn(T.browse, "btn2", function(){ post({type: "browse", field: "ATTACH_DIR", path: ai.value}); }); br.style.flex = "none";
+  ar.appendChild(br); ab.insertBefore(ar, ab.children[1]);
+  var rs = el("div", "path"); rs.style.marginTop = "4px"; ab.insertBefore(rs, ab.querySelector(".fh"));
+  var startDir = ai.value;
+  function showResolved(){
+    var v = ai.value.trim(), p = v === startDir ? F.resolved : (/^[A-Za-z]:[\\\/]/.test(v) ? v : "");
+    rs.textContent = p ? T.resolved + ": " + p : "";
+  }
+  ai.addEventListener("input", showResolved); showResolved();
+  check("BOARD_SYNC");
+  parent = main;
+  det.open = !!V._adv || Object.keys(F.errors).some(function(k){ return ADV[k]; }) || H.level === "error" || V._from === "adv";
+  det.addEventListener("toggle", function(){ sizeSoon(); });
+
+  if (host) host.addEventListener("message", function(ev){
+    try { var m = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data; } catch(e) { return; }
+    if (!m || !m.path || !fields[m.field]) return;
+    if (m.type === "folder") putFolder(m.field, m.path);
+    else if (m.type === "exe") putApp(m.field, m.path);
+    if (m.field === "ATTACH_DIR") showResolved();
+  });
+
+  function values(where){
+    var o = {};
+    Object.keys(fields).forEach(function(k){ o[k] = fields[k].type === "checkbox" ? fields[k].checked : fields[k].value; });
+    o._adv = det.open; o._from = where || ""; o._scroll = main.scrollTop;
+    return o;
+  }
+  function lines(v){ return String(v == null ? "" : v).split(/\r?\n/).map(function(x){ return x.trim(); }).filter(Boolean).join("\n").toLowerCase(); }
+  function secs(o, k){
+    // Seconds as text, or the typed text itself when it isn't a whole number, so "90x" never equals 90.
+    if (SW[k] && !o[k + "_on"]) return "0";
+    var t = String(o[k] == null ? "" : o[k]).trim();
+    return /^\d{1,5}$/.test(t) ? String(parseInt(t, 10) * (o[k + "_unit"] === "m" ? 60 : 1)) : "typed:" + t;
+  }
+  function changedKeys(){
+    var cur = values(), S = F.saved, out = [];
+    ["FOCUS_APP", "SKIP_FRONT", "SKIP_CWD", "ATTACH_DIR", "LANGUAGE"].forEach(function(k){ if (lines(cur[k]) !== lines(S[k])) out.push(k); });
+    ["OFF", "BOARD_SYNC"].forEach(function(k){ if (!!cur[k] !== !!S[k]) out.push(k); });
+    NUMS.forEach(function(k){ if (secs(cur, k) !== secs(S, k)) out.push(k); });
+    return out;
+  }
+  function dirty(){
+    var ch = changedKeys(), n = document.getElementById("note");
+    Object.keys(boxes).forEach(function(k){ boxes[k].classList.toggle("chg", ch.indexOf(k) >= 0); });
+    n.textContent = ch.length ? T.unsaved_state.replace("{count}", ch.length) : T.saved_state;
+    n.className = "note" + (ch.length ? " dirty" : "");
+  }
+  function mark(key, msg){
+    var f = fields[key], b = boxes[key];
+    f.classList.add("bad"); if (b && b._err) b._err.textContent = msg;
+    if (ADV[key]) det.open = true;
+    return f;
+  }
+  // Check what can be checked here so a bad value is fixed in place; the Python side checks everything again.
+  function check_(){
+    var o = values(), bad = 0;
+    function fail(key, msg){ mark(key, msg); bad++; }
+    NUMS.forEach(function(k){
+      if (SW[k] && !o[k + "_on"]) return;
+      var t = String(o[k]).trim(), s = /^\d{1,5}$/.test(t) ? parseInt(t, 10) * (o[k + "_unit"] === "m" ? 60 : 1) : -1;
+      if (s < 1 || s > 1500) fail(k, T.err_time);
+    });
+    var d = String(o.ATTACH_DIR).trim();
+    if (!d) fail("ATTACH_DIR", T.err_dir_empty);
+    else if (/[<>"|?*]/.test(d) || d.slice(2).indexOf(":") >= 0) fail("ATTACH_DIR", T.err_dir_chars);
+    if (/[<>"|?*:]/.test(appName(o.FOCUS_APP))) fail("FOCUS_APP", T.err_app.replace("{item}", appName(o.FOCUS_APP)));
+    var badApp = String(o.SKIP_FRONT).split(/\r?\n/).filter(function(x){ return /[<>"|?*]/.test(appName(x)); })[0];
+    if (badApp) fail("SKIP_FRONT", T.err_app.replace("{item}", badApp.trim()));
+    // Every bad field is marked; the cursor goes to the first one in window order.
+    var first = main.querySelector("input.bad,textarea.bad,select.bad");
+    if (first) { first.scrollIntoView({block: "center"}); first.focus(); if (first.select) first.select(); }
+    return !bad;
+  }
+  dirty();
+  window.settingsValues = values;
+  window.settingsFields = fields;
+  window.settingsCheck = check_;
+  window.settingsPut = {app: putApp, folder: putFolder};
+  var firstBad = main.querySelector("input.bad,textarea.bad,select.bad");
+  main.tabIndex = -1; main.style.outline = "none";
+  setTimeout(function(){
+    if (firstBad) { firstBad.scrollIntoView({block: "center"}); firstBad.focus(); if (firstBad.select) firstBad.select(); }
+    else {
+      if (V._scroll) main.scrollTop = V._scroll;
+      if (notice) notice.scrollIntoView({block: "nearest"});
+      main.focus({preventScroll: true});
+    }
+  }, 0);
+}
+
+// The same formats the window scripts can save.
+var IMAGE = /^image\/(png|jpe?g|gif|bmp|webp)$/;
+function showError(text){ document.getElementById("err").textContent = text; sizeSoon(); }
+// The window script keeps the latest draft: it must not close over one, and saves it if the time runs out.
+function draftState(){
+  var lines = [], has = images.length > 0;
+  if (SPEC.mode === "questions") items.forEach(function(it){
+    var sel = it.inputs.filter(function(x){ return x.checked; }).map(function(x){ return x.value; }), typed = it.memo.value.trim();
+    if (!sel.length && !typed) return;
+    has = true; lines.push("Q: " + it.q.question);
+    if (sel.length) lines.push("- " + sel.join(", "));
+    if (typed) lines.push(typed);
+  });
+  else if (ta && ta.value.trim()) { has = true; lines.push(ta.value); }
+  return {has: has, text: lines.join("\n")};
+}
+function progress(){
+  if (SPEC.mode !== "questions" || items.length < 2) return;  // Also when it only shows the questions.
+  var done = items.filter(function(it){ return images.length || it.memo.value.trim() || it.inputs.some(function(x){ return x.checked; }); }).length;
+  document.getElementById("sub").textContent = kind(L.questions + " (" + items.length + ") · " +
+    L.progress.replace("{done}", done).replace("{left}", items.length - done));
+}
+function changed(pictures){
+  if (SET) return;
+  progress();
+  var d = draftState(); d.type = "draft"; awayNote(d.has);
+  if (SPEC.mode === "questions") d.fields = items.map(function(it){
+    return {question: it.q.question, picked: it.inputs.filter(function(x){ return x.checked; }).map(function(x){ return x.value; }), memo: it.memo.value};
+  });
+  if (pictures) d.images = images.map(function(x){ return x.data; });
+  post(d);
+}
+document.addEventListener("input", function(){ changed(false); });
+document.addEventListener("change", function(){ changed(false); });
+
+function addImage(dataUrl){
+  if (SET || VIEW || !IMAGE.test(String(dataUrl).slice(5, String(dataUrl).indexOf(";")))) return;
+  showError("");
+  var id = Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+  images.push({id: id, data: dataUrl});
+  var c = el("div", "att"); var im = el("img"); im.src = dataUrl; c.appendChild(im);
+  var b = el("button"); b.innerHTML = document.getElementById("x").innerHTML; label(b, L.remove);
+  b.onclick = function(){ images = images.filter(function(x){ return x.id !== id; }); c.remove(); showError(""); changed(true); sizeSoon(); };
+  c.appendChild(b); document.getElementById("atts").appendChild(c);
+  if (ta) clearText();
+  items.forEach(function(it){ clearBad(it.box); });  // A picture answers every question.
+  changed(true);
+  sizeSoon();
+}
+function readFile(f){
+  if (SET || VIEW || !f) return false;
+  if (!IMAGE.test(f.type)) { showError(L.bad_type); return false; }
+  var r = new FileReader(); r.onload = function(){ addImage(r.result); }; r.onerror = function(){ showError(L.bad_file); };
+  r.readAsDataURL(f); return true;
+}
+document.addEventListener("paste", function(e){
+  var it = (e.clipboardData && e.clipboardData.items) || [], got = false;
+  for (var i = 0; i < it.length; i++) if (it[i].kind === "file" && readFile(it[i].getAsFile())) got = true;
+  if (got) e.preventDefault();
+});
+document.addEventListener("dragover", function(e){ e.preventDefault(); });
+document.addEventListener("drop", function(e){
+  e.preventDefault();
+  var fs = (e.dataTransfer && e.dataTransfer.files) || [];
+  for (var i = 0; i < fs.length; i++) readFile(fs[i]);
+});
+
+function collect(){
+  if (SET) return window.settingsCheck() ? {type: "settings", action: "save", values: window.settingsValues("")} : null;
+  var imgs = images.map(function(x){ return x.data; });
+  if (SPEC.mode !== "questions") {
+    var a = ta.value.trim();
+    if (!a && !imgs.length) { ta.classList.add("bad"); showError(L.type_first); ta.focus(); return null; }
+    return {type: "send", answer: a, images: imgs};
+  }
+  var ans = {}, picked = {}, ok = true;
+  items.forEach(function(it){
+    var typed = it.memo.value.trim(), a;
+    var sel = it.inputs.filter(function(x){ return x.checked; }).map(function(x){ return x.value; });
+    if (it.q.multiSelect) { a = sel.join(", "); if (typed) a = a ? a + " (" + L.memo + ": " + typed + ")" : typed; }
+    else { a = (sel[0] && typed) ? sel[0] + " (" + L.memo + ": " + typed + ")" : (sel[0] || typed); }
+    if (!a && imgs.length) a = L.image;
+    if (!a) { ok = false; it.box.classList.add("bad"); }
+    ans[it.key] = a; picked[it.key] = sel;
+  });
+  if (!ok) { var b = main.querySelector(".q.bad"); if (b) { b.scrollIntoView({block: "nearest"}); b.querySelector("input").focus({preventScroll: true}); } sizeSoon(); return null; }
+  return {type: "send", answers: ans, picked: picked, images: imgs};
+}
+function doSend(){ if (VIEW) return; var r = collect(); if (r) { showError(""); post(r); } }
+document.getElementById("send").onclick = doSend;
+document.getElementById("skip").onclick = function(){ post({type: SET ? "close" : "skip"}); };
+document.getElementById("x").onclick = function(){ post({type: "close"}); };
+var fold = document.getElementById("fold"), icon = document.getElementById("icon");
+fold.hidden = !SPEC.fold; label(fold, L.fold);
+icon.title = who + ": " + L.unfold; icon.setAttribute("aria-label", icon.title);
+var iav = document.getElementById("iconAv"); iav.textContent = av.textContent; iav.style.background = av.style.background;
+fold.onclick = function(){ setFolded(true); post({type: "fold"}); };
+icon.onclick = function(){ post({type: "unfold"}); };
+function setFolded(on){
+  var top = main.scrollTop;
+  document.body.classList.toggle("folded", on);
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  if (on) main._top = top; else main.scrollTop = main._top || 0;
+}
+if (host) host.addEventListener("message", function(e){
+  var m; try { m = JSON.parse(e.data); } catch(x) { return; }
+  if (m.type === "folded") { setFolded(m.on); if (!m.on && ta) ta.focus(); }
+  if (m.type === "save_error") showError(L.save_fail.replace("{why}", m.why || ""));
+});
+document.addEventListener("keydown", function(e){
+  if (e.isComposing || e.keyCode === 229) return;
+  if (document.body.classList.contains("folded")) return;
+  if (e.key === "Escape") { e.preventDefault(); post({type: "close"}); }
+  else if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); doSend(); }
+});
+var wantFocus = null, woke = false;
+document.addEventListener("pointerdown", function(e){
+  if (woke && document.hasFocus()) return;
+  if (document.body.classList.contains("folded")) return;  // The icon takes one click, not keyboard focus.
+  woke = true;
+  var t = e.target.closest && e.target.closest("textarea,input");
+  wantFocus = t || null;
+  post({type: "focus"});
+}, true);
+var userMoved = false;
+document.addEventListener("keydown", function(){ userMoved = true; }, true);
+document.addEventListener("pointerdown", function(){ userMoved = true; }, true);
+window.addEventListener("focus", function(){
+  var t = wantFocus; wantFocus = null;
+  if (t && document.activeElement !== t) t.focus();
+  // The window takes focus when it opens; don't show a focus ring on the first button the user never chose.
+  else if (SET && !userMoved && !main.querySelector(".bad")) setTimeout(function(){ main.focus({preventScroll: true}); }, 0);
+});
+document.getElementById("hd").addEventListener("mousedown", function(e){
+  if (e.button === 0 && !e.target.closest("button")) { e.preventDefault(); post({type: "drag"}); }
+});
+
+var sizeT = 0;
+function sizeNow(){
+  if (document.body.classList.contains("folded")) return;
+  var hd = document.getElementById("hd").offsetHeight, ft = document.querySelector("footer").offsetHeight;
+  // scrollHeight is never less than the window, so a short question would keep the window's first height.
+  var last = main.lastElementChild, inner = last ? last.getBoundingClientRect().bottom - main.getBoundingClientRect().top + main.scrollTop + 16 : main.scrollHeight;
+  var need = Math.ceil(hd + Math.max(52, inner) + ft + 2);
+  post({type: "size", h: need});
+}
+function sizeSoon(){ clearTimeout(sizeT); sizeT = setTimeout(sizeNow, 30); }
+window.addEventListener("load", function(){
+  progress();
+  sizeNow();
+  if (SPEC.bottom) main.scrollTop = main.scrollHeight;
+  var t = SPEC._test;
+  if (t) {
+    if (t.img) addImage(t.img);
+    if (t.answer && ta) ta.value = t.answer;
+    if (t.settings) Object.keys(t.settings.set || {}).forEach(function(k){
+      var f = window.settingsFields[k]; if (!f) return;
+      if (f.type === "checkbox") f.checked = !!t.settings.set[k]; else f.value = t.settings.set[k];
+      f.dispatchEvent(new Event(f.tagName === "SELECT" || f.type === "checkbox" ? "change" : "input"));
+    });
+    if (t.fold) fold.onclick();
+    if (t.eval) { try { (new Function(t.eval))(); } catch(e) {} }
+    if (t.pick) items.forEach(function(it){
+      var choices = t.pickAll && it.q.multiSelect ? it.inputs : it.inputs.slice(0, 1);
+      choices.forEach(function(input){ input.checked = true; input.dispatchEvent(new Event("change")); });
+    });
+    if (t.scroll != null) main.scrollTop = t.scroll === "end" ? main.scrollHeight : t.scroll;
+    setTimeout(function(){
+      post({type: "ready"});
+      if (t.key) {
+        document.dispatchEvent(new KeyboardEvent("keydown", {key: t.key, ctrlKey: t.key === "Enter"}));
+      } else if (t.probe) {
+        var a = document.activeElement, bad = [].map.call(main.querySelectorAll(".bad"), function(x){ return x.id; });
+        var errs = [].map.call(main.querySelectorAll(".fe"), function(x){ return x.textContent; }).filter(Boolean);
+        var v = window.settingsValues(); v._note = document.getElementById("note").textContent; v._focus = a ? a.id : "";
+        v._bad = bad; v._errs = errs; v._advOpen = !!main.querySelector("details.adv[open]");
+        v._changed = [].map.call(main.querySelectorAll(".chg"), function(x){ var i = x.querySelector("input,textarea,select"); return i ? i.id : ""; });
+        v._hero = main.querySelector(".hero").innerText;
+        post({type: "settings", action: "probe", values: v});
+      } else if (t.settings && t.settings.action) {
+        setTimeout(function(){
+          if (t.settings.action === "save_click") doSend();
+          else post({type: "settings", action: t.settings.action, values: window.settingsValues()});
+        }, t.settings.delay || 50);
+      } else if (t.send) {
+        setTimeout(doSend, 50);
+      }
+    }, t.wait || 300);
+  }
+});
+</script>
+</body>
+</html>

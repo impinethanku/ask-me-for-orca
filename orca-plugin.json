@@ -1,0 +1,160 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "ask-popup",
+  "name": "Ask Me",
+  "version": "1.0.0",
+  "description": "Questions from your agents pop up outside Orca, in whatever app you are in. Answer Claude Code and OpenCode right there, or go to the chat for the others.",
+  "author": {
+    "name": "impinethanku"
+  },
+  "repository": "https://github.com/impinethanku/ask-me-for-orca",
+  "license": "MIT",
+  "cover": {
+    "path": "media/cover.png",
+    "alt": "Ask Me: an agent's question in a small window, on top of a page about folding a paper crane"
+  },
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "main": "worker/main.mjs",
+  "pluginApi": 1,
+  "contributes": {
+    "panels": [
+      {
+        "id": "questions",
+        "title": "Ask Me",
+        "icon": "bell",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "askPopup.show",
+        "title": "Ask Me: Open the folded popup or recent popups"
+      },
+      {
+        "id": "askPopup.preview",
+        "title": "Ask Me: Preview the popup"
+      }
+    ],
+    "settings": [
+      {
+        "key": "skipWordsOn",
+        "title": "Skip questions with these words",
+        "description": "A question that contains one of the words below stays in the app without a popup.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "skipWords",
+        "title": "Skip questions with these words",
+        "description": "One per line. Used when \"Skip questions with these words\" is on.",
+        "type": "string",
+        "multiline": true,
+        "default": ""
+      },
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "Language of the popup and the side panel.",
+        "type": "string",
+        "enum": [
+          "en",
+          "ko"
+        ],
+        "enumLabels": [
+          "English",
+          "한국어"
+        ],
+        "default": "en"
+      },
+      {
+        "key": "paused",
+        "title": "Pause popups",
+        "description": "No popup opens while this is on. Answer in Orca as usual.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "skipApps",
+        "title": "No popup while using these apps",
+        "description": "One per line, such as Orca. Questions that arrive while one of them is in front stay in Orca.",
+        "type": "string",
+        "multiline": true,
+        "default": "orca.exe"
+      },
+      {
+        "key": "skipFolders",
+        "title": "No popup from these folders",
+        "description": "One per line. Matches any session whose folder path contains the text.",
+        "type": "string",
+        "multiline": true,
+        "default": ""
+      },
+      {
+        "key": "focusApp",
+        "title": "App behind \"Answer in the app\"",
+        "description": "Brought to the front when you press the button.",
+        "type": "string",
+        "default": "Orca"
+      },
+      {
+        "key": "popupSeconds",
+        "title": "Close an unanswered popup after (seconds)",
+        "description": "The question stays in Orca.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1500,
+        "default": 1500
+      },
+      {
+        "key": "awaySkipSeconds",
+        "title": "Away: skip the popup after (seconds)",
+        "description": "Multiple-choice questions go straight to Orca when the PC has had no input for this long. 0 turns it off.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1500,
+        "default": 120
+      },
+      {
+        "key": "awayCloseSeconds",
+        "title": "Away: close an open popup after (seconds)",
+        "description": "Multiple-choice questions only, so you can answer from your phone. 0 turns it off.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1500,
+        "default": 180
+      },
+      {
+        "key": "imageFolder",
+        "title": "Folder for pasted images",
+        "type": "string",
+        "default": "~/.claude/ask_popup_attachments"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.tool.before"
+      },
+      {
+        "event": "agent.tool.after"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ]
+}

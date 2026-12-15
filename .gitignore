@@ -1,0 +1,9 @@
+node_modules/
+.orca/
+__pycache__/
+*.pyc
+*.log
+/popup/ask-popup.local.json
+/popup/ask-popup.lastcall
+/popup/ask-popup.registered
+/popup/live/

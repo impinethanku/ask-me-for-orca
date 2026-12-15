@@ -1,0 +1,900 @@
+"""Claude Code hooks for AskUserQuestion, Stop and UserPromptSubmit."""
+
+import ctypes
+import ctypes.util
+from contextlib import ExitStack
+import json
+import ntpath
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+import ask_config
+import lifecycle
+import live
+from ask_popup_question import has_word, is_question, tail_lines
+from popup_session import PopupSession
+
+HERE = str(ask_config.HERE)
+UI = os.path.join(HERE, "ask_popup_ui.ps1")
+UI_WV = os.path.join(HERE, "ask_popup_wv.ps1")
+LOG = os.path.join(tempfile.gettempdir(), "claude_ask_popup.log")
+NO_WINDOW = 0x08000000
+LOG_MAX = 256 * 1024  # One older file is kept beside it.
+
+
+def board_resend():
+    """보드에서 '다시 보내기'를 누른 답(세션이 못 읽은 답)이 있으면 그 글. 보낸 것으로 표시한다."""
+    if not config['BOARD_SYNC']:
+        return None
+    try:
+        with open(BS, encoding="utf-8") as f:
+            r = json.load(f)
+        if r.get("state") != "resend":
+            return None
+        r["state"], r["at"] = "resent", time.time()
+        with open(BS, "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False)
+        return r.get("text")
+    except (OSError, ValueError):
+        return None
+
+
+# The question currently on the board. A board answer counts only for this question (see board_answer).
+ASKED = {}
+
+
+def board_put(spec, answerable):
+    if not config['BOARD_SYNC']:
+        return None
+    try:
+        os.makedirs(BOARD, exist_ok=True)
+        Path(BA).unlink(missing_ok=True)
+        ASKED.clear()
+        ASKED.update(qid=uuid.uuid4().hex, created=time.time(), mode=spec.get("mode"),
+                     keys={q.get("question") or "" for q in spec.get("questions") or []},
+                     order=[q.get("question") for q in spec.get("questions") or []] if spec.get("indexed") else None)
+        if ASKED["order"] and len(ASKED["keys"]) < len(ASKED["order"]):
+            answerable = False  # The board names answers by the question's text, so equal ones are left to the popup.
+        body = {"sid": data.get("session_id", ""), "cwd": data.get("cwd", ""), "created": ASKED["created"],
+                "qid": ASKED["qid"], "answerable": answerable,
+                **{k: spec[k] for k in ("mode", "questions", "text") if k in spec}}
+        tmp = BQ + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(body, f, ensure_ascii=False)
+        os.replace(tmp, BQ)
+    except Exception as e:
+        log(f"{mode} board_put {e!r}")
+
+
+def board_clear():
+    if not config['BOARD_SYNC']:
+        return None
+    for f in (BQ, BA):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+
+
+def filled(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def stale_reason(got, asked, written):
+    """Why a board answer can't be used for the question asked now, or "" when it can."""
+    if not isinstance(got, dict) or not asked:
+        return "no question"
+    if got.get("qid") is not None:
+        if got.get("qid") != asked["qid"]:
+            return "other question"
+    # Boards that don't send the question id back: the file must be newer than the question.
+    elif written < asked["created"]:
+        return "written before the question"
+    # The id says which question; the content still has to fit it.
+    if asked["mode"] == "questions":
+        answers = got.get("answers")
+        if not isinstance(answers, dict) or not answers or not set(answers) <= asked["keys"]:
+            return "answers a different question"
+        if not all(filled(value) for value in answers.values()):
+            return "empty answer"
+    elif not filled(got.get("answer")):
+        return "not a text answer"
+    return ""
+
+
+def board_answer():
+    if not config['BOARD_SYNC']:
+        return None
+    try:
+        written = os.path.getmtime(BA)
+        with open(BA, encoding="utf-8") as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return None
+    why = stale_reason(got, ASKED, written)
+    if why:
+        log(f"{mode} board answer ignored: {why}")
+        Path(BA).unlink(missing_ok=True)
+        return None
+    if ASKED.get("order"):
+        got["answers"] = {str(i): got["answers"][q] for i, q in enumerate(ASKED["order"]) if q in got["answers"]}
+    return got
+
+
+def log(m):
+    try:
+        if os.path.getsize(LOG) > LOG_MAX:
+            os.replace(LOG, LOG + ".1")
+    except OSError:
+        pass  # No log yet, or the popup window has it open.
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(time.strftime("%H:%M:%S") + " hook " + m + "\n")
+
+
+def idle_sec():
+    if sys.platform == "darwin":
+        try:
+            result = subprocess.run(["ioreg", "-c", "IOHIDSystem"], capture_output=True,
+                                    text=True, timeout=3)
+            match = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', result.stdout)
+            return int(match[1]) / 1_000_000_000 if match else 0
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return 0
+    if sys.platform == "linux":
+        if not os.environ.get("DISPLAY"):
+            return 0
+        display = None
+        try:
+            x11 = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+            xss = ctypes.CDLL(ctypes.util.find_library("Xss") or "libXss.so.1")
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+            x11.XDefaultRootWindow.restype = ctypes.c_ulong
+            x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            xss.XScreenSaverAllocInfo.restype = ctypes.c_void_p
+            xss.XScreenSaverQueryInfo.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+            xss.XScreenSaverQueryInfo.restype = ctypes.c_int
+            x11.XFree.argtypes = [ctypes.c_void_p]
+            display = x11.XOpenDisplay(None)
+            if not display:
+                return 0
+            info = xss.XScreenSaverAllocInfo()
+            if not info:
+                return 0
+            try:
+                if not xss.XScreenSaverQueryInfo(display, x11.XDefaultRootWindow(display), info):
+                    return 0
+                # XScreenSaverInfo: window, state, kind, since, idle (milliseconds).
+                class Info(ctypes.Structure):
+                    _fields_ = [("window", ctypes.c_ulong), ("state", ctypes.c_int),
+                                ("kind", ctypes.c_int), ("since", ctypes.c_ulong),
+                                ("idle", ctypes.c_ulong)]
+                return ctypes.cast(info, ctypes.POINTER(Info)).contents.idle / 1000
+            finally:
+                x11.XFree(info)
+        except (OSError, AttributeError, ValueError):
+            return 0
+        finally:
+            if display:
+                x11.XCloseDisplay(display)
+    class LII(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+    li = LII(); li.cbSize = ctypes.sizeof(LII)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+        return 0
+    return ((ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000
+
+
+def project_name(cwd=None):
+    """누가 물었는지: Orca 봇이면 봇 이름, 아니면 저장소(워크스페이스) 폴더 이름."""
+    cwd = (data.get("cwd", "") if cwd is None else cwd).rstrip("\\/")
+    parts = re.split(r"[\\/]", cwd)
+    low = [x.lower() for x in parts]
+    for i in range(len(low) - 2):
+        if low[i] == ".orca" and low[i + 1] == "bots":
+            bot = os.sep.join(parts[:i + 3])
+            try:
+                with open(os.path.join(bot, "bot.json"), encoding="utf-8") as f:
+                    name = (json.load(f).get("name") or "").strip()
+                if name:
+                    return name
+            except (OSError, ValueError):
+                pass
+            try:
+                with open(os.path.join(bot, "SOUL.md"), encoding="utf-8") as f:
+                    for line in f:
+                        if line.startswith("# "):
+                            return line[2:].strip()
+            except OSError:
+                pass
+            return parts[i + 2]
+    d = cwd
+    while d:
+        g = os.path.join(d, ".git")
+        if os.path.isdir(g):
+            return os.path.basename(d)
+        if os.path.isfile(g):                     # git worktree: .git 파일이 원래 저장소를 가리킨다
+            try:
+                with open(g, encoding="utf-8") as f:
+                    m = re.match(r"gitdir:\s*(.+)", f.read().strip())
+                if m:
+                    gd = m.group(1).replace("\\", "/")
+                    k = gd.lower().rfind("/.git/")
+                    if k > 0:
+                        return os.path.basename(gd[:k])
+            except OSError:
+                pass
+            return os.path.basename(d)
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
+    return os.path.basename(cwd) or "Claude"
+
+
+AV_COLORS = ["#f6e3a1", "#a8d8ea", "#c3e6a5", "#f7c5a8", "#d5c3f0", "#f4b6c2"]
+
+
+def asker_color(cwd=None):
+    """아바타 색: Orca 봇이면 bot.json avatarColor, 아니면 이름으로 정한 색."""
+    cwd = (data.get("cwd", "") if cwd is None else cwd).rstrip("\\/")
+    parts = re.split(r"[\\/]", cwd)
+    low = [x.lower() for x in parts]
+    for i in range(len(low) - 2):
+        if low[i] == ".orca" and low[i + 1] == "bots":
+            try:
+                with open(os.path.join(os.sep.join(parts[:i + 3]), "bot.json"), encoding="utf-8") as f:
+                    c = (json.load(f).get("avatarColor") or "").strip()
+                if re.fullmatch(r"#[0-9a-fA-F]{3,8}", c):
+                    return c
+            except (OSError, ValueError):
+                pass
+    name = project_name(cwd)
+    return AV_COLORS[sum(map(ord, name)) % len(AV_COLORS)]
+
+
+def open_chat(sid, cwd, terminal=""):
+    """Show the chat a question came from in Orca. Returns "" or why it could not be opened."""
+    exe = os.environ.get("ORCA_CLI_COMMAND") or (lifecycle.orca_cli() if os.name != "nt" else "") or "orca"
+
+    def run(*args):
+        r = subprocess.run([exe, *args, "--json"], capture_output=True, timeout=15,
+                           creationflags=NO_WINDOW if os.name == "nt" else 0)
+        try:
+            j = json.loads(r.stdout.decode("utf-8", "replace"))
+        except ValueError:
+            j = {}
+        if r.returncode or not j.get("ok", True):
+            raise OSError((j.get("error") or {}).get("message") or f"orca {args[0]} exit {r.returncode}")
+        return j.get("result") or {}
+
+    try:
+        sid = sid.removeprefix("orca_session_id:")
+        if terminal:  # An agent in a terminal that Orca has no chat id for yet.
+            run("terminal", "switch", "--terminal", terminal)
+            return ""
+        if not sid:
+            raise OSError("This question did not come from an Orca chat.")
+        if re.search(r"[\\/]\.orca[\\/]bots[\\/][^\\/]", cwd, re.IGNORECASE):
+            # A bot's home is a folder workspace, which "worktree activate" refuses. This also reopens a closed chat.
+            run("bot", "chats", "open", sid, "--bot", project_name(cwd), "--focus")
+        else:
+            place = (run("agent", "show", f"orca_session_id:{sid}").get("places") or [{}])[0]
+            terminal = place.get("terminalHandle") or place.get("terminal") or place.get("handle")
+            if terminal and place.get("kind") == "terminal":
+                run("terminal", "switch", "--terminal", str(terminal))
+            elif str(place.get("worktreeId")).startswith("folder:") and place.get("workspace"):
+                run("bot", "chats", "open", sid, "--bot", place["workspace"], "--focus")  # See above.
+            elif place.get("worktreeId"):
+                run("worktree", "activate", "--worktree", f"id:{place['worktreeId']}")
+            else:
+                raise OSError("Orca no longer has this chat.")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f"{mode} open chat: {error}")
+        return str(error)
+    return ""
+
+
+def front_exe():
+    """맨 앞 창의 실행 파일 이름(소문자). 알 수 없으면 ''."""
+    if sys.platform == "linux":
+        if not os.environ.get("DISPLAY"):
+            return ""
+        try:
+            active = subprocess.run(["xprop", "-root", "_NET_ACTIVE_WINDOW"],
+                                    capture_output=True, text=True, timeout=3)
+            window = re.search(r"window id #\s*(0x[0-9a-fA-F]+)", active.stdout)
+            if not window or int(window[1], 16) == 0:
+                return ""
+            owner = subprocess.run(["xprop", "-id", window[1], "_NET_WM_PID"],
+                                   capture_output=True, text=True, timeout=3)
+            pid = re.search(r"_NET_WM_PID\([^)]*\)\s*=\s*(\d+)", owner.stdout)
+            if not pid:
+                return ""
+            name = Path("/proc", pid[1], "comm").read_text(encoding="utf-8").strip().lower()
+            return "orca" if name == "orca-ide" else name  # Orca's program name on Linux.
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return ""
+    if sys.platform == "darwin":
+        try:
+            front = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=3)
+            identifier = front.stdout.strip()
+            if front.returncode or not identifier:
+                return ""
+            # Some versions omit the second 0x in the reported ASN.
+            identifier = re.sub(r"^(ASN:0x[0-9a-f]+-)([0-9a-f]+):$", r"\g<1>0x\2:",
+                                identifier, flags=re.IGNORECASE)
+            info = subprocess.run(["lsappinfo", "info", "-only", "name", identifier],
+                                  capture_output=True, text=True, timeout=3)
+            if info.returncode:
+                return ""
+            match = re.search(r'(?:"LSDisplayName"|name)\s*=\s*"([^"\r\n]+)"',
+                              info.stdout, re.IGNORECASE)
+            return match[1].casefold() if match else ""
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+    try:
+        u, k = ctypes.windll.user32, ctypes.windll.kernel32
+        h = u.GetForegroundWindow()
+        if not h:
+            return ""
+        pid = ctypes.c_ulong(0)
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        k.OpenProcess.restype = ctypes.c_void_p
+        ph = k.OpenProcess(0x1000, False, pid.value)          # PROCESS_QUERY_LIMITED_INFORMATION
+        if not ph:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            n = ctypes.c_ulong(len(buf))
+            if not k.QueryFullProcessImageNameW(ctypes.c_void_p(ph), 0, buf, ctypes.byref(n)):
+                return ""
+            return os.path.basename(buf.value).lower()
+        finally:
+            k.CloseHandle(ctypes.c_void_p(ph))
+    except Exception:
+        return ""
+
+
+def ui_page(spec):
+    """WebView2판 창 HTML 한 장: ask_ui.html에 spec(본문·질문은 HTML로 바꿔서)을 넣는다."""
+    import ask_md
+    d = {k: spec.get(k) for k in ("mode", "who", "color", "test", "_test", "labels", "language", "form", "fold", "away_sec", "agent", "view", "indexed") if spec.get(k) is not None}
+    if spec.get("mode") == "text":
+        d["html"] = ask_md.to_html(spec.get("text") or "", spec["labels"]["visual"])
+        d["bottom"] = True
+    elif spec.get("mode") == "questions":
+        d["questions"] = [{"question": q.get("question") or "", "header": q.get("header") or "",
+                           "multiSelect": bool(q.get("multiSelect")),
+                           "html": ask_md.to_html(q.get("question") or "", spec["labels"]["visual"]),
+                           "options": [{"label": o.get("label") or "",
+                                        "dhtml": ask_md.inline(o.get("description") or "")}
+                                       for o in q.get("options") or []]}
+                          for q in spec.get("questions") or []]
+    js = json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
+    with open(os.path.join(HERE, "ask_ui.html"), encoding="utf-8") as f:
+        page = f.read().replace("__SPEC__", js)
+    try:                                     # Orca 채팅과 같은 Geist 글꼴을 data URL로 넣음(2026-11-29)
+        import base64
+        with open(os.path.join(HERE, "Geist-Variable.woff2"), "rb") as g:
+            font = "data:font/woff2;base64," + base64.b64encode(g.read()).decode()
+    except OSError:
+        font = "about:blank"                 # 글꼴 파일이 없으면 Segoe UI·맑은 고딕으로
+    return page.replace("__GEIST__", font)
+
+
+def ui_spec(spec):
+    """창에 넘길 spec: 마크다운을 HTML(본문)과 기호 뺀 글(라벨)로 바꿔 붙인다. 보드에는 원래 spec이 간다."""
+    try:
+        import ask_md
+    except Exception as e:
+        log(f"{mode} ask_md import {e!r}")
+        return spec
+    try:
+        out = dict(spec)
+        try:
+            out["page"] = ui_page(spec)
+        except Exception as e:
+            log(f"{mode} ui_page {e!r}")
+        if spec.get("mode") == "text" and spec.get("text"):
+            out["html"] = ask_md.page(spec["text"], font_px=14)
+        if spec.get("questions"):
+            qs = []
+            for q in spec["questions"]:
+                q = dict(q)
+                t = q.get("question") or ""
+                if ask_md.has_blocks(t):
+                    q["_html"] = ask_md.page(t, bg="#1e1e1e", font_px=15, pad="0", bold=True)
+                else:
+                    q["_plain"] = ask_md.plain(t)
+                q["options"] = [dict(o, _plain=ask_md.plain(o.get("description") or "")) for o in q.get("options") or []]
+                qs.append(q)
+            out["questions"] = qs
+        return out
+    except Exception as e:
+        log(f"{mode} ask_md {e!r}")
+        return spec
+
+
+
+def run_ui(spec, session=None, live_id=None):
+    deadline = time.monotonic() + spec["wait_sec"] + 60
+    with ExitStack() as cleanup, tempfile.TemporaryDirectory(prefix="claude_ask_") as directory:
+        if live_id:
+            live.clear_typing(live_id)  # Ignore markers left by a popup that is no longer running.
+            cleanup.callback(live.clear_typing, live_id)
+        sp, op = Path(directory, "spec.json"), Path(directory, "out.json")
+        uspec = ui_spec({**spec, "fold": True} if live_id else spec)
+        uspec["draft_dir"] = spec.get("attach_dir", "")  # Where an unsent draft is kept if the time runs out.
+        uspec["restore"] = str(Path(directory, "restore.json"))
+        uspec["board_draft"] = str(Path(directory, "board_draft"))
+        if os.name != "nt":
+            uspec["owner_pid"] = os.getpid()
+        elif session:
+            uspec["owner_event"] = session.lifetime
+        if live_id:
+            uspec["typing"] = str(live.path(live_id, "typing"))
+            uspec["fold"] = str(live.path(live_id, "min"))
+            uspec["unfold"] = str(live.path(live_id, "open"))
+            uspec["place"] = str(live.path(live_id, "place"))
+        sp.write_text(json.dumps(uspec, ensure_ascii=False), encoding="utf-8")
+        uis = [UI]
+        if os.name != "nt":
+            if sys.platform == "darwin":
+                uis = [os.path.join(HERE, "ask_popup_mac.js")]
+            else:
+                uis = [os.path.join(HERE, "ask_popup_gtk.py")]
+        elif uspec.get("page") and Path(UI_WV).is_file() and Path(HERE, "wv2").is_dir():
+            uis.insert(0, UI_WV)
+        protected = False
+        closed_at = None
+
+        def should_close():
+            nonlocal protected, closed_at
+            if not session or not session.cancelled():
+                return False
+            if not live_id:
+                return True
+            if closed_at is None:
+                closed_at = time.monotonic()
+            if protected or live.protected(live_id):
+                protected = True
+                return False
+            return time.monotonic() - closed_at >= 0.6
+
+        for ui in uis:
+            if should_close():
+                return None
+            with tempfile.TemporaryFile() as errors:
+                if os.name == "nt":
+                    command = ["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass",
+                               "-WindowStyle", "Hidden", "-File", ui, str(sp), str(op)]
+                elif sys.platform == "darwin":
+                    command = ["/usr/bin/osascript", "-l", "JavaScript", ui, str(sp), str(op)]
+                else:
+                    python = "/usr/bin/python3" if Path("/usr/bin/python3").is_file() else "python3"
+                    command = [python, ui, str(sp), str(op)]
+                with subprocess.Popen(
+                    command, stdout=subprocess.DEVNULL, stderr=errors,
+                    creationflags=NO_WINDOW if os.name == "nt" else 0,
+                ) as process:
+                    try:
+                        touched = 0
+                        while process.poll() is None and time.monotonic() < deadline:
+                            if live_id and live.path(live_id, "hold").exists():
+                                protected = True
+                            if live_id and time.monotonic() - touched > 5:
+                                touched = time.monotonic()
+                                live.touch(live_id)  # Tells the plugin this popup's hook is still the one running.
+                            if should_close():
+                                log(f"{mode} closed after app reply")
+                                return None
+                            got = board_answer() if session and not spec.get("view") else None
+                            if isinstance(got, dict) and got:
+                                log(f"{mode} board answer")
+                                Path(uspec["board_draft"]).touch()
+                                until = min(deadline, time.monotonic() + 10)
+                                while process.poll() is None and not op.exists() and time.monotonic() < until:
+                                    time.sleep(.025)
+                                if op.exists():
+                                    try:
+                                        got["draft"] = json.loads(op.read_text(encoding="utf-8-sig")).get("draft", "")
+                                    except (OSError, ValueError):
+                                        pass
+                                    try:
+                                        process.wait(timeout=1)  # Let WebView2 release the draft's window cleanly.
+                                    except subprocess.TimeoutExpired:
+                                        pass
+                                return {**got, "_board": True}
+                            time.sleep(0.025 if closed_at is not None and not protected else 0.1)
+                    finally:
+                        if process.poll() is None:
+                            process.kill()  # Uses the original process handle, never a recorded PID.
+                            process.wait()
+                errors.seek(0)
+                log(f"{mode} ui {Path(ui).name} exit={process.returncode} out={op.exists()} "
+                    f"err={errors.read(300).decode('utf-8', 'replace')!r}")
+            if op.exists():
+                got = json.loads(op.read_text(encoding="utf-8-sig"))
+                if protected or live_id and live.path(live_id, "hold").exists():
+                    got["_late"] = True
+                return got
+            if os.name != "nt" and process.returncode == 3 and Path(uspec["restore"]).is_file():
+                draft = save_restore(spec, Path(uspec["restore"]))
+                if draft:
+                    return {"draft": draft}
+            if process.returncode == 3 and Path(uspec["restore"]).exists():
+                protected = True
+            if should_close():
+                return None
+            if process.returncode != 3 or time.monotonic() >= deadline:
+                break
+    return None
+
+
+def save_restore(spec, source):
+    """Keep an unsent draft if a POSIX window cannot recover."""
+    if not spec.get("attach_dir"):
+        return ""
+    try:
+        restored = json.loads(source.read_text(encoding="utf-8-sig"))
+        if not isinstance(restored, dict):
+            return ""
+        text = str(restored.get("text") or "")
+        fields = restored.get("fields") or []
+        images = restored.get("images") or []
+        if not text and not fields and not images:
+            return ""
+        folder = Path(spec["attach_dir"])
+        folder.mkdir(parents=True, exist_ok=True)
+        name = "draft_" + time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8] + ".txt"
+        destination = folder / name
+        content = "\n".join(part for part in (spec.get("who", ""), text,
+                            json.dumps(fields, ensure_ascii=False, indent=2) if fields else "",
+                            "\n".join(map(str, images)) if images else "") if part)
+        destination.write_text(content + "\n", encoding="utf-8-sig")
+        return str(destination)
+    except (OSError, ValueError, TypeError) as error:
+        log(f"{mode} restore draft: {error!r}")
+        return ""
+
+
+def save_late_answer(spec, got):
+    answer = got.get("answer")
+    if answer is None and not got.get("answers"):
+        return ""
+    names = {str(i): q.get("question") for i, q in enumerate(spec.get("questions") or [])} if spec.get("indexed") else {}
+    text = (str(answer) if answer is not None else
+            "\n".join(f"Q: {names.get(key, key)}\n{value}" for key, value in got["answers"].items()))
+    asked = ("\n".join(q.get("question") or "" for q in spec.get("questions") or [])
+             if spec.get("mode") == "questions" else spec.get("text") or "")
+    try:
+        folder = Path(spec["attach_dir"])
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S") + f"_{time.time_ns() // 1_000_000 % 1000:03d}"
+        dest = folder / f"draft_{stamp}.txt"
+        dest.write_text(f"{spec['who']}\n\n{asked}\n\n---\n{text}\n", encoding="utf-8-sig")
+        return str(dest)
+    except OSError as exc:
+        log(f"{mode} late answer save: {exc!r}")
+        return ""
+
+
+def popup_spec(cfg, spec, who, color, away=True):
+    """Everything the popup window needs besides the question itself."""
+    labels = ask_config.LABELS[cfg["LANGUAGE"]]
+    focus = re.sub(r"(?i)\.exe$", "", cfg["FOCUS_APP"].strip())
+    if spec.get("view"):
+        labels = labels | {"skip": labels["go"], "question": labels["view"]}
+    return {
+        "title": f"{who} · {labels['question']}", "who": who, "color": color,
+        "labels": labels, "language": cfg["LANGUAGE"], "wait_sec": cfg["WAIT_SEC"],
+        "away_sec": cfg["AWAY_SEC"] if away else 0, "focus_app": focus,
+        "attach_dir": str(ask_config.attach_path(cfg["ATTACH_DIR"])), **spec,
+    }
+
+
+def show(spec, session, away=True):
+    sid = data["session_id"]
+    if away and config["IDLE_SKIP"] and idle_sec() > config["IDLE_SKIP"]:
+        log(f"{mode} skipped after inactivity")
+        board_put(spec, False)
+        return None
+    if front_exe() in {name.casefold() for name in config["SKIP_FRONT"]}:
+        log(f"{mode} skipped in configured foreground app")
+        board_put(spec, False)
+        return None
+    chat = data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
+    terminal = data.get("terminal") or ""
+    spec = popup_spec(config, spec, data.get("who") or project_name(), asker_color(), away)
+    board_put(spec, not spec.get("view"))
+    past = live.remember(spec, spec["who"], chat or "", data["cwd"], terminal)
+    live.put(sid, spec, spec["who"])
+    got = None
+    try:
+        got = run_ui(spec, session, live_id=sid)
+        if got and not got.get("_board") and (got.pop("_late", False) or session.cancelled() or live.path(sid, "hold").exists()):
+            saved = save_late_answer(spec, got)
+            if saved:
+                got["draft"] = saved
+        if got and got.get("skip") and spec["focus_app"].casefold() == "orca" and not session.cancelled():
+            open_chat(chat or "", data["cwd"], terminal)  # The window itself already brought Orca to the front.
+        return got
+    finally:
+        board_clear()
+        live.remove(sid)
+        if past and got and got.get("draft"):
+            live.keep_draft(past, got["draft"])
+
+
+def settings_spec(values, language, claude_settings, notice=None, errors=None):
+    """Spec for the settings window in ask_ui.html (or the Windows Forms fallback)."""
+    import ask_settings
+    labels = ask_config.LABELS[language]
+    text = ask_settings.TEXT[language]
+    webview = Path(UI_WV).is_file() and Path(HERE, "wv2").is_dir()
+    return {
+        "mode": "settings", "title": text["title"], "who": "Ask Me", "color": "#ffd23f",
+        "labels": labels, "language": language, "wait_sec": 6 * 3600, "away_sec": 0,
+        "form": {
+            "text": text, "values": values, "errors": errors or {}, "notice": notice,
+            "languages": ask_settings.LANGUAGES, "saved": ask_settings.to_form(ask_config.load()[0]),
+            "hooks": ask_settings.hooks(claude_settings, language), "apps": ask_settings.running_apps(),
+            "resolved": str(ask_config.attach_path(values.get("ATTACH_DIR") or ".")),
+            "webview": text["webview_ok" if webview else "webview_no"],
+        },
+    }
+
+
+def test_popup(raw, language):
+    """Open a test popup with the values typed in the settings window. Returns the result line."""
+    import ask_settings
+    text = ask_settings.TEXT[language]
+    cfg = ask_settings.from_form(raw, language)
+    spec = popup_spec(cfg, {"mode": "questions", "test": True, "questions": [{
+        "header": text["test_header"], "question": text["test_q"], "multiSelect": False,
+        "options": [{"label": text["test_a"], "description": text["test_a_desc"]},
+                    {"label": text["test_b"], "description": text["test_b_desc"]}]}]},
+        "Ask Me", "#ffd23f", away=False)
+    got = run_ui(spec) or {}
+    if got.get("skip"):
+        return text["test_skip"].format(app=spec["focus_app"]) if spec["focus_app"] else text["test_skip_none"]
+    if got.get("answers"):
+        return text["test_sent"].format(answer=next(iter(got["answers"].values())))
+    return text["test_closed"]
+
+
+def settings_action(got, claude_settings):
+    """Apply one action from the settings window. Returns (done, next window state)."""
+    import ask_settings
+    raw = got.get("values") if isinstance(got.get("values"), dict) else {}
+    language = raw.get("LANGUAGE") if raw.get("LANGUAGE") in ask_config.LABELS else config["LANGUAGE"]
+    action = got.get("settings")
+    state = {"values": raw, "language": language}
+    try:
+        if action == "save":
+            ask_config.save_values(ask_settings.from_form(raw, language))
+            ask_settings.set_paused(raw.get("OFF") is True)
+            log(f"{mode} saved {ask_config.LOCAL}")
+            return True, state
+        if action in ("install", "uninstall"):
+            kind, line, detail = ask_settings.change_hooks(claude_settings, action == "install", language)
+            return False, {**state, "notice": {"kind": kind, "text": line, "detail": detail}}
+        if action == "test":
+            return False, {**state, "notice": {"kind": "ok", "text": test_popup(raw, language)}}
+    except ask_config.SettingError as error:
+        text = ask_settings.TEXT[language]
+        return False, {**state, "errors": error.errors,
+                       "notice": {"kind": "error", "text": text["err_fix"]}}
+    except OSError as error:
+        return False, {**state, "notice": {"kind": "error", "text": str(error)}}
+    return True, state
+
+
+def edit_settings(error, claude_settings):
+    import ask_settings
+    language = config["LANGUAGE"]
+    state = {"values": ask_settings.to_form(config), "language": language}
+    if error:
+        state["notice"] = {"kind": "error", "text": ask_settings.TEXT[language]["err_load"].format(error=error)}
+    while True:
+        spec = settings_spec(state["values"], state["language"], claude_settings,
+                             state.get("notice"), state.get("errors"))
+        got = run_ui(spec)
+        if not got or "settings" not in got:
+            return 0
+        done, state = settings_action(got, claude_settings)
+        if done:
+            return 0
+
+
+def skipped_folder(cwd, entries):
+    """A full path skips that folder and its subfolders; part of a name skips every path containing it."""
+    if os.name != "nt":
+        here = os.path.normpath(cwd) if cwd else ""
+        return any((here == os.path.normpath(entry) or
+                    here.startswith(os.path.normpath(entry).rstrip("/") + "/"))
+                   if os.path.isabs(entry) else entry in here
+                   for entry in entries if entry.strip())
+    def norm(path):
+        return ntpath.normcase(ntpath.normpath(path.strip()))
+    here = norm(cwd) if cwd.strip() else ""
+    for entry in entries:
+        if re.match(r"^(?:[A-Za-z]:[\\/]|[\\/]{2})", entry.strip()):
+            folder = norm(entry).rstrip("\\")
+            if here == folder or here.startswith(folder + "\\"):
+                return True
+        elif entry.strip() and norm(entry) in here:
+            return True
+    return False
+
+
+def skip_words(text):
+    """The question has one of the words chosen in the settings: it stays in the app."""
+    if config["SKIP_WORDS_ON"] and has_word(text, config["SKIP_WORDS"]):
+        log(f"{mode} skipped for a word in the question")
+        return True
+    return False
+
+
+def ask_for_agent(session):
+    """A question from another agent: {agent, who, chat, terminal, cwd, reply, questions}. With reply the answers go
+    to stdout, one list of texts per question; without it the popup only shows the question and leads to the chat."""
+    qs = [q for q in data.get("questions") or [] if isinstance(q, dict) and filled(q.get("question"))]
+    if not qs or skip_words(" ".join(q["question"] for q in qs)):
+        return 0
+    reply = data.get("reply") is True
+    got = show({"mode": "questions", "questions": qs, "agent": str(data.get("agent") or ""),
+                "view": not reply, "indexed": reply}, session) or {}
+    answers, picked = got.get("answers"), got.get("picked") or {}
+    if not reply or not answers:
+        return 0
+    sys.stdout.write(json.dumps({"answers": [as_list(answers.get(str(i)), picked.get(str(i)), q) for i, q in enumerate(qs)]},
+                                ensure_ascii=False))
+    return 0
+
+
+def as_list(answer, picked, question):
+    """Picked options stay separate entries when the answer is nothing but them."""
+    picked = picked if isinstance(picked, list) else [picked] if picked else []
+    known = [o.get("label") for o in question.get("options") or []]
+    if picked and all(p in known for p in picked) and answer == ", ".join(picked):
+        return picked
+    return [answer] if filled(answer) else []
+
+
+def handle(session_id):
+    popup = PopupSession(session_id)
+    close_dir = tempfile.gettempdir() if os.name == "nt" else live.posix_lock_dir()
+    closed = Path(close_dir, "claude_ask_close_" + popup.name.rsplit("_", 1)[-1])
+    # The plugin that set these hooks up was turned off: don't open anything until it runs again.
+    if mode in ("pre", "stop", "ask") and lifecycle.inactive():
+        return 0
+    if mode != "ask":  # That one shows when Claude Code last called.
+        ask_config.record_call(mode)
+    if mode == "done":
+        return 0
+    if mode == "close":
+        # Claude Code closes by hook on every message; only a question sent by Ask Me can still be on its way.
+        if not data.get("hook_event_name"):
+            closed.touch()
+        if popup.cancel():
+            closed.unlink(missing_ok=True)
+            return 0
+        live.remove(session_id)
+        board_clear()
+        return 0
+    if skipped_folder(data.get("cwd", ""), config["SKIP_CWD"]):
+        return 0
+    if os.path.exists(os.path.join(HERE, "ask_popup.off")):
+        return 0
+
+    with popup as session:
+        if session is None:
+            log(f"{mode} duplicate popup ignored")
+            return 0
+        if mode == "ask" and closed.exists():
+            closed.unlink(missing_ok=True)
+            return 0
+        if mode == "pre":
+            ti = data.get("tool_input") or {}
+            qs = ti.get("questions") or []
+            if data.get("tool_name") != "AskUserQuestion" or not qs:
+                return 0
+            spec = {"mode": "questions", "questions": qs}
+            if skip_words(" ".join(q.get("question") or "" for q in qs)):
+                return 0
+            if len({q.get("question") for q in qs}) < len(qs):
+                # Claude Code takes answers keyed by the question's text, so one of two equal ones would be lost.
+                log(f"{mode} equal question texts: left to Claude Code")
+                return 0
+            answers = (show(spec, session) or {}).get("answers")
+            if answers:
+                sys.stdout.write(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "allow",
+                    "permissionDecisionReason": "The user answered in Ask Me.",
+                    "updatedInput": {**ti, "answers": answers},
+                }}, ensure_ascii=False))
+            return 0
+
+        if mode == "ask":
+            return ask_for_agent(session)
+
+        board_clear()
+        again = board_resend()
+        if again and not session.cancelled():
+            sys.stderr.write(f"사용자가 보드에서 다시 보낸 답: {again}\n"
+                             f"앱에서도 보이게 이번 답장 첫 줄에 '> 보드 답: {again}'를 적고 시작할 것.")
+            return 2
+        text = data.get("last_assistant_message")
+        if data.get("stop_hook_active") or not isinstance(text, str) or not is_question(text):
+            return 0
+        if skip_words("\n".join(tail_lines(text))):
+            return 0
+        shown = text.strip()
+        if len(shown) > 3000:
+            shown = shown[-3000:]
+            newline = shown.find("\n")
+            shown = "…" + ("\n" + shown[newline + 1:] if 0 <= newline < 400 else shown)
+        got = show({"mode": "text", "text": shown}, session, away=False) or {}
+        answer = got.get("answer")
+        if not answer:
+            return 0
+        channel = "보드" if got.get("_board") else "팝업"
+        quote = "\n".join("> " + line for line in str(answer).splitlines())
+        if config["LANGUAGE"] == "ko":
+            sys.stderr.write(f"사용자가 {channel}에서 답함: {answer}\n"
+                             f"앱에서도 보이게 아래 인용으로 답장을 시작할 것.\n> {channel} 답:\n{quote}")
+        else:
+            channel = "board" if got.get("_board") else "popup"
+            sys.stderr.write(f"The user answered in the {channel}: {answer}\n"
+                             f"Start your reply with this quote so it appears in the app.\n> {channel.title()} reply:\n{quote}")
+        return 2
+
+
+def main():
+    global config, data, mode, BOARD, BQ, BA, BS
+    mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
+    config, error = ask_config.load()
+    lifecycle.use_screen()
+    if mode == "settings":
+        claude = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
+        return edit_settings(error, claude)
+    if mode not in {"pre", "stop", "close", "done", "ask"}:
+        return 0
+    if error:
+        log("Invalid local settings. Using defaults.")
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8-sig") or "{}")
+    if not isinstance(data, dict):
+        return 0
+    if not isinstance(data.get("cwd"), str):
+        data["cwd"] = ""
+    session_id = data.get("session_id", "")
+    if not isinstance(session_id, str) or not re.fullmatch(r"[\w-]{1,128}", session_id):
+        return 0
+    BOARD = os.path.join(os.path.expanduser("~"), ".claude", "board_ask")
+    BQ = os.path.join(BOARD, session_id + ".json")
+    BA = os.path.join(BOARD, session_id + ".answer.json")
+    BS = os.path.join(BOARD, "sent", session_id + ".json")
+    return handle(session_id)
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if stream:  # None under pythonw.exe, which settings.cmd uses to open the window without a console.
+            stream.reconfigure(encoding="utf-8")
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as exc:
+        log(f"{sys.argv[1:2]} hook could not complete: {exc!r}")
+        sys.exit(0)

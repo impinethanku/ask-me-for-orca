@@ -1,0 +1,13 @@
+{
+  "WAIT_SEC": 1500,
+  "IDLE_SKIP": 120,
+  "AWAY_SEC": 180,
+  "SKIP_FRONT": [],
+  "FOCUS_APP": "",
+  "SKIP_CWD": [],
+  "SKIP_WORDS_ON": false,
+  "SKIP_WORDS": [],
+  "ATTACH_DIR": "~/.claude/ask_popup_attachments",
+  "LANGUAGE": "en",
+  "BOARD_SYNC": false
+}
