@@ -198,6 +198,10 @@ python3 ~/.ask-popup-orca/app/manage_hooks.py uninstall
 
 </details>
 
+## Feedback
+
+If you find a bug or have a suggestion, please leave an [issue](https://github.com/impinethanku/ask-me-for-orca/issues).
+
 ## License
 
 © 2026 impinethanku · [MIT License](LICENSE)
