@@ -2,11 +2,15 @@
 
 [한국어](README.ko.md)
 
+<p align="center"><a href="https://github.com/impinethanku/ask-me-for-orca/releases"><img src="media/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="media/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="media/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#install"><img src="media/badges/platforms.svg" alt="platforms" height="28"></a></p>
+
+**TL;DR:** Ask Me opens a small window when an agent in Orca asks you something, even while you're in another app. Answer Claude Code in the popup, and OpenCode too after enabling its integration; for other agents, jump to the chat. Works on Windows, macOS and Linux.
+
 <img src="media/cover.png" alt="Ask Me: an agent's question in a small window, on top of a page about folding a paper crane">
 
 Ever come back to Orca after browsing, only to find your agent had been waiting an hour for you to pick an option?
 
-That's why I made Ask Me. When an agent in Orca needs an answer while you're in another app, the question opens in a small window. Answer Claude Code and OpenCode right there. For the others, one click takes you to the chat.
+That's why I made Ask Me. When an agent in Orca needs an answer while you're in another app, the question opens in a small window. Answer Claude Code right there; turn on OpenCode's integration to answer OpenCode there too. For the others, one click takes you to the chat.
 
 The popup doesn't take your keyboard, so whatever you were typing keeps going to the app you were in until you click the popup.
 
@@ -15,8 +19,8 @@ It works with Orca on Windows, macOS and Linux.
 | Agent | What opens a popup | Where you answer |
 | --- | --- | --- |
 | **Claude Code** | Multiple-choice questions, and replies that end with a question | In the popup |
-| **OpenCode** | Multiple-choice questions | In the popup, with OpenCode 2.5 or newer |
-| **Other agents in Orca** | Multiple-choice questions | In the chat. **Go to the chat** takes you there. |
+| **OpenCode** | Questions submitted through OpenCode's question forms. These can include questions without options. | In the popup, after enabling its integration (OpenCode 2.5 or newer) |
+| **Other agents in Orca** | Questions sent through supported question tools, including questions without choices. | In the chat. **Go to the chat** takes you there. |
 
 <img src="media/demo.gif" alt="A popup asks where exported files should go. Downloads is picked and sent. A second popup is folded into an icon, opened again and answered.">
 
@@ -32,19 +36,21 @@ It works with Orca on Windows, macOS and Linux.
 
 <img src="media/reply.png" alt="A reply popup with four numbered parts: Claude's reply, links, your answer, and images">
 
-- Claude's plain replies are matched by their wording, in English and Korean. Now and then a question is missed, or a popup opens for something that wasn't one.
+- Ask Me checks the end of Claude's reply for a question, in English and Korean.
 - It opens at the end of the reply, where the question is. Long replies show the last 3,000 characters.
-- Tables, lists, code blocks and Orca chat visuals are shown too.
+- Tables, lists, code blocks and supported HTML visuals from Orca chats can also be shown.
 - Images can be PNG, JPG, GIF, WebP or BMP. Paste them or drop them in. If one can't be saved, the popup tells you and keeps your answer.
 
 ## Other agents ask you something
 
-The popup is only for reading: the agent's name at the top, then the question and its choices, with nothing to fill in. **Go to the chat** brings Orca to the front:
+The popup is only for reading: the agent's name at the top, then the question and its choices, with nothing to fill in. With the default setting, **Go to the chat** brings Orca to the front:
 
-- A bot's chat or an agent in a terminal opens right there.
+- The button opens the bot's chat or switches to the agent's terminal.
 - For any other chat, its workspace opens.
 
-Answer in the chat and the popup closes by itself. If you've already started an answer in it, it stays open so nothing you wrote is lost.
+If you chose another app in Settings, the button brings that app to the front instead.
+
+Answer in the chat and this read-only popup closes by itself.
 
 To answer OpenCode in the popup, turn on **Answer OpenCode in the popup** in the panel's settings and reopen OpenCode. The switch is there when OpenCode is installed.
 
@@ -52,7 +58,7 @@ To answer OpenCode in the popup, turn on **Answer OpenCode in the popup** in the
 
 <img src="media/away.png" alt="A multiple-choice popup with the note: Closes after 3 min with no input">
 
-After 2 minutes with no mouse or keyboard input, new multiple-choice popups don't open. After 3 minutes, a multiple-choice popup that's already open closes. Either way the question waits in the chat.
+After 2 minutes with no mouse or keyboard input, new multiple-choice popups don't open. After 3 minutes without mouse or keyboard activity, an open multiple-choice popup closes unless you've selected an option, typed a reply or attached an image. Either way the question waits in the chat.
 
 Popups for Claude's replies don't follow these two times. They stay for 25 minutes, and so does any popup you just don't answer while you're at the computer.
 
@@ -91,13 +97,13 @@ You need:
 - To answer OpenCode in the popup: OpenCode 2.5 or newer
 
 1. Turn on plugins in Orca Settings → Plugins.
-2. Run this, then review and enable the plugin.
+2. Open a terminal (PowerShell on Windows, Terminal on macOS or Linux). Run the command below, then review the installation prompt and enable Ask Me in Orca.
 
    ```sh
    orca plugin install impinethanku/ask-me-for-orca
    ```
 
-   On Linux, type `orca-ide` instead of `orca`. There, `orca` is the GNOME screen reader.
+   On Linux, run `orca-ide plugin install impinethanku/ask-me-for-orca`. The `orca` command there belongs to the GNOME screen reader.
 
 Other agents' questions open popups from here on. The next steps are for Claude Code.
 
@@ -121,7 +127,7 @@ Press **Settings** in the panel. The same settings are in Orca Settings → Plug
 
 <img src="media/settings-2.png" alt="The second half of the settings with each one explained: time limit, two away times, answer in the app, image folder, and disconnect">
 
-If a value isn't allowed, the message appears next to that field.
+If a setting has an invalid value, you'll see an error next to the field.
 
 The popup and the panel come in English and Korean. The panel follows Orca's light or dark theme, and the popup is always dark.
 
@@ -134,10 +140,10 @@ On Windows, Ask Me downloads Microsoft's WebView2 files from NuGet once, the fir
 | What | Where |
 | --- | --- |
 | Your last 20 popups, with the first 200 characters of each question | `~/.ask-popup-orca` |
-| Answers you didn't get to send, or sent after answering in the chat | Text files in the same folder as pasted images. The panel opens them. |
+| Unsent answers, including replies saved when the question was already answered in the chat | Text files in the same folder as pasted images. The panel opens them. |
 | Images you pasted | `~/.claude/ask_popup_attachments`, or the folder you set |
 
-Delete them whenever you like.
+You can remove old history entries and saved drafts when you no longer need them. Remove the plugin before deleting the entire `~/.ask-popup-orca` directory.
 
 ## Shortcuts
 

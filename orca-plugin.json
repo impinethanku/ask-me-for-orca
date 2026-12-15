@@ -5,7 +5,7 @@
   "id": "ask-popup",
   "name": "Ask Me",
   "version": "1.0.3",
-  "description": "Questions from your agents pop up outside Orca, in whatever app you are in. Answer Claude Code and OpenCode right there, or go to the chat for the others.",
+  "description": "Questions from your agents pop up outside Orca, in whatever app you are in. Answer Claude Code in the popup, and OpenCode too after enabling its integration; for other agents, jump to the chat.",
   "author": {
     "name": "impinethanku"
   },
