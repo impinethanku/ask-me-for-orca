@@ -5,11 +5,13 @@
  * other agents' questions (see asks.mjs).
  */
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { watch } from 'node:fs'
-import { access, cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inflateRawSync } from 'node:zlib'
 import { asker, chatQuestions } from './asks.mjs'
 
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', 'popup')
@@ -21,7 +23,16 @@ const POLL_MS = 2000
 const BEAT_MS = 5000 // How often the hooks hear that the plugin is on (see lifecycle.py).
 const ASK_MS = 1000 // How often Orca's record of the chats is asked for waiting questions (well under 1 ms each).
 const FRESH_MS = 20 * 1000 // An open popup's hook touches its list entry every 5 seconds.
-const WEBVIEW = ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll']
+// The Windows popup's WebView2 files, from Microsoft's own package on NuGet. They are not in the
+// plugin (the community marketplace takes no binary files), so the worker fetches them once and
+// keeps only files whose SHA-256 is the one written here.
+const WEBVIEW_PACKAGE = process.env.ASK_POPUP_WV2_URL ||
+  'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg'
+export const WEBVIEW = {
+  'Microsoft.Web.WebView2.Core.dll': ['lib/net462/Microsoft.Web.WebView2.Core.dll', '88a3b62f45225a811cdb85df6dfd95c2bff9a0e43e3b04f813b125eaca56cc9f'],
+  'Microsoft.Web.WebView2.WinForms.dll': ['lib/net462/Microsoft.Web.WebView2.WinForms.dll', '29fc954c3fde1749817d158f3dd5ebe9efd3b3ce9708d86092fb1e9f023a1cb0'],
+  'WebView2Loader.dll': ['build/native/x64/WebView2Loader.dll', '462b36fd1be6ca9f7563466a89e57c41ef4a4def3e0a84fa885d203aea4a3aaf']
+}
 export const supportedPlatform = (platform = process.platform) => ['win32', 'darwin', 'linux'].includes(platform)
 export const pythonCandidates = (platform = process.platform) =>
   platform === 'win32' ? [['python'], ['py', '-3']] : [['python3'], ['/usr/bin/python3']]
@@ -36,10 +47,12 @@ export function bundledClis(exe = process.execPath, platform = process.platform)
 
 const TEXT = {
   en: {
-    webview: 'The WebView2 files could not be copied, so popups may use the plain Windows window. Restart the plugin after closing open popups.'
+    webview: 'The WebView2 files could not be copied, so popups may use the plain Windows window. Restart the plugin after closing open popups.',
+    download: 'The WebView2 files could not be downloaded from Microsoft, so popups use the plain Windows window. Check the connection, then restart the plugin.'
   },
   ko: {
-    webview: 'WebView2 파일을 복사하지 못해 팝업이 기본 Windows 창으로 뜰 수 있습니다. 열린 팝업을 닫고 플러그인을 다시 시작해 주세요.'
+    webview: 'WebView2 파일을 복사하지 못해 팝업이 기본 Windows 창으로 뜰 수 있습니다. 열린 팝업을 닫고 플러그인을 다시 시작해 주세요.',
+    download: 'Microsoft에서 WebView2 파일을 받지 못해 팝업이 기본 Windows 창으로 뜹니다. 인터넷 연결을 확인한 뒤 플러그인을 다시 시작해 주세요.'
   }
 }
 
@@ -119,26 +132,71 @@ export async function popup(mode, input, stillWaiting = () => true) {
   return run(command, [...args, 'ask_popup.py', mode], JSON.stringify(input), { cwd: APP, env: { ...process.env, ORCA_CLI_COMMAND: cli } })
 }
 
-/** Copies the popup into APP. Returns false when the WebView2 files there are not this version's. */
+/** Copies the popup into APP. */
 async function copyApp() {
-  if (process.platform === 'win32') await mkdir(join(APP, 'wv2'), { recursive: true })
   await mkdir(LIVE, { recursive: true })
   await mkdir(HISTORY, { recursive: true })
   for (const name of await readdir(SOURCE)) {
     if (name === '__pycache__' || name === 'wv2' || name.startsWith('test_')) continue
     await cp(join(SOURCE, name), join(APP, name), { recursive: true })
   }
-  if (process.platform !== 'win32') return true
-  let whole = true
-  for (const name of WEBVIEW) {
-    const from = join(SOURCE, 'wv2', name)
-    const to = join(APP, 'wv2', name)
-    // A DLL an open popup has loaded can't be replaced, which is fine when it is already this one.
-    await cp(from, to).catch(() => {})
-    const [wanted, there] = await Promise.all([readFile(from), readFile(to).catch(() => null)])
-    if (!there || !wanted.equals(there)) whole = false
+}
+
+const sha256 = (data) => createHash('sha256').update(data).digest('hex')
+
+/** The files a zip holds under the given names. Enough for a NuGet package: no ZIP64, stored or deflated. */
+export function unzip(zip, names) {
+  let end = zip.length - 22
+  while (end >= 0 && zip.readUInt32LE(end) !== 0x06054b50) end--
+  if (end < 0) throw new Error('not a zip file')
+  const found = {}
+  for (let i = 0, at = zip.readUInt32LE(end + 16); i < zip.readUInt16LE(end + 10); i++) {
+    if (zip.readUInt32LE(at) !== 0x02014b50) throw new Error('broken zip directory')
+    const method = zip.readUInt16LE(at + 10), size = zip.readUInt32LE(at + 20)
+    const nameLength = zip.readUInt16LE(at + 28), skip = zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32)
+    const name = zip.toString('utf8', at + 46, at + 46 + nameLength), local = zip.readUInt32LE(at + 42)
+    if (names.includes(name)) {
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28), data = zip.subarray(start, start + size)
+      found[name] = method === 8 ? inflateRawSync(data) : method === 0 ? data : null
+    }
+    at += 46 + nameLength + skip
   }
-  return whole
+  return found
+}
+
+/**
+ * Makes sure APP/wv2 holds the WebView2 files, downloading them when one is missing or not the
+ * expected file. Returns '' when they are there, or which warning to show.
+ */
+export async function ensureWebView() {
+  const dir = join(APP, 'wv2')
+  const there = async (name) => sha256(await readFile(join(dir, name)).catch(() => '')) === WEBVIEW[name][1]
+  const missing = []
+  for (const name of Object.keys(WEBVIEW)) if (!(await there(name))) missing.push(name)
+  if (!missing.length) return ''
+  let files
+  try {
+    const response = await fetch(WEBVIEW_PACKAGE, { signal: AbortSignal.timeout(120000) })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    files = unzip(Buffer.from(await response.arrayBuffer()), missing.map((name) => WEBVIEW[name][0]))
+  } catch {
+    return 'download'
+  }
+  await mkdir(dir, { recursive: true })
+  for (const name of missing) {
+    const data = files[WEBVIEW[name][0]]
+    if (!data || sha256(data) !== WEBVIEW[name][1]) return 'download'
+    // A DLL an open popup has loaded can't be replaced; the warning asks to close popups and restart.
+    const part = join(dir, `${name}.part`)
+    try {
+      await writeFile(part, data)
+      await rename(part, join(dir, name))
+    } catch {
+      await rm(part, { force: true }).catch(() => {})
+      return 'webview'
+    }
+  }
+  return ''
 }
 
 /** Says the plugin is on: which Orca this worker belongs to, rewritten while it runs. */
@@ -203,12 +261,12 @@ const stops = []
 export default async function activate(orca) {
   const state = { language: 'en', paused: false, history: [], hooks: null, settingErrors: [], warning: '', problem: '' }
   let open = []
-  let webviewMissing = false
+  let webviewProblem = ''
   let shown = ''
 
   async function publish() {
     const t = TEXT[state.language]
-    state.warning = webviewMissing ? t.webview : ''
+    state.warning = webviewProblem ? t[webviewProblem] : ''
     const now = JSON.stringify(state)
     if (now === shown) return
     shown = now
@@ -277,7 +335,15 @@ export default async function activate(orca) {
     await beat()
     const beating = setInterval(() => void beat().catch((error) => orca.log(`alive: ${error.message}`)), BEAT_MS)
     stops.push(() => clearInterval(beating), watchForRemoval)
-    webviewMissing = !(await copyApp())
+    await copyApp()
+    if (process.platform === 'win32') {
+      // In the background: popups use the plain window until the files are there.
+      void ensureWebView().then((problem) => {
+        webviewProblem = problem
+        if (problem) orca.log(`WebView2: ${problem}`)
+        return publish()
+      }, (error) => orca.log(`WebView2: ${error.message}`))
+    }
     const started = await bridge('init')
     if (started.values) {
       for (const [key, value] of Object.entries(started.values)) await orca.settings.set(key, value)

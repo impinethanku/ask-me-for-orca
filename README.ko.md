@@ -159,7 +159,7 @@ Orca를 꺼도 Claude Code의 팝업은 계속 뜹니다. 멈추려면 패널에
 
 ## 컴퓨터에 저장되는 것
 
-Ask Me가 따로 인터넷으로 보내는 것은 없습니다. 팝업에 쓴 답은 질문한 에이전트에 전달되고, 아래 파일은 내 컴퓨터에 저장됩니다.
+Windows에서는 처음 실행할 때 한 번 Microsoft의 WebView2 파일을 NuGet에서 받습니다. 그 밖에 Ask Me가 따로 인터넷으로 보내는 것은 없습니다. 팝업에 쓴 답은 질문한 에이전트에 전달되고, 아래 파일은 내 컴퓨터에 저장됩니다.
 
 | 내용 | 위치 |
 | --- | --- |
@@ -236,4 +236,4 @@ python3 ~/.ask-popup-orca/app/manage_hooks.py uninstall
 
 © 2026 impinethanku · [MIT License](LICENSE)
 
-Microsoft WebView2와 Geist 글꼴이 들어 있습니다. 두 라이선스는 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)에 있습니다.
+Microsoft WebView2를 쓰고 Geist 글꼴이 들어 있습니다. 두 라이선스는 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)에 있습니다.
