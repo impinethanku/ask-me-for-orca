@@ -241,3 +241,5 @@ python3 ~/.ask-popup-orca/app/manage_hooks.py uninstall
 © 2026 impinethanku · [MIT License](LICENSE)
 
 Microsoft WebView2를 쓰고 Geist 글꼴이 들어 있습니다. 두 라이선스는 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)에 있습니다.
+
+<p align="center"><a href="https://github.com/impinethanku/ask-me-for-orca/releases"><img src="media/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="media/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="media/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#%EC%84%A4%EC%B9%98"><img src="media/badges/platforms.svg" alt="platforms" height="28"></a></p>
