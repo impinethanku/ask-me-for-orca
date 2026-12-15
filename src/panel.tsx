@@ -1,5 +1,5 @@
 import {
-  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, Input, List, ListItem, plugin, read, RelativeTime, Row,
+  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, Input, Link, List, ListItem, plugin, read, RelativeTime, Row,
   Select, Separator, set, Spinner, Stack, Switch, Text, Textarea,
   type OrcaNode, type PanelContext
 } from 'orca'
@@ -245,6 +245,8 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
             )}
           </Stack>
         ) : null}
+        <Separator />
+        <Row><Link href="https://github.com/impinethanku/ask-me-for-orca">GitHub</Link></Row>
       </Stack></Box>
     </Stack>
   )
