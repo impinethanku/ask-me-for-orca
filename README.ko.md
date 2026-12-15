@@ -2,11 +2,11 @@
 
 [English](README.md)
 
+<p align="center"><a href="https://github.com/impinethanku/ask-me-for-orca/releases"><img src="media/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="media/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="media/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#%EC%84%A4%EC%B9%98"><img src="media/badges/platforms.svg" alt="platforms" height="28"></a></p>
+
 **TL;DR:** Orca의 에이전트가 질문하면 다른 앱을 쓰는 중에도 작은 창으로 알려 줍니다. Claude Code는 팝업에서 바로 답할 수 있고, OpenCode는 연동을 켜면 팝업에서 답할 수 있습니다. 다른 에이전트의 질문은 채팅으로 이동해 답합니다. Windows, macOS, Linux에서 됩니다.
 
 <img src="media/cover.png" alt="Ask Me: 종이접기 글을 보는 중에 에이전트의 질문이 작은 창으로 뜬 모습">
-
-<p align="center"><a href="https://github.com/impinethanku/ask-me-for-orca/releases"><img src="media/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="media/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="media/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#%EC%84%A4%EC%B9%98"><img src="media/badges/platforms.svg" alt="platforms" height="28"></a></p>
 
 딴 데 보다가 Orca로 돌아왔더니, 에이전트가 하나만 골라 달라며 한 시간째 기다리고 있던 적 있나요?
 

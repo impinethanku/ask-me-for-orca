@@ -2,11 +2,11 @@
 
 [한국어](README.ko.md)
 
+<p align="center"><a href="https://github.com/impinethanku/ask-me-for-orca/releases"><img src="media/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="media/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="media/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#install"><img src="media/badges/platforms.svg" alt="platforms" height="28"></a></p>
+
 **TL;DR:** Ask Me opens a small window when an agent in Orca asks you something, even while you're in another app. Answer Claude Code in the popup, and OpenCode too after enabling its integration; for other agents, jump to the chat. Works on Windows, macOS and Linux.
 
 <img src="media/cover.png" alt="Ask Me: an agent's question in a small window, on top of a page about folding a paper crane">
-
-<p align="center"><a href="https://github.com/impinethanku/ask-me-for-orca/releases"><img src="media/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="media/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="media/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#install"><img src="media/badges/platforms.svg" alt="platforms" height="28"></a></p>
 
 Ever come back to Orca after browsing, only to find your agent had been waiting an hour for you to pick an option?
 
