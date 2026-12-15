@@ -2,13 +2,13 @@
 
 [한국어](README.ko.md)
 
-**TL;DR:** Ask Me opens a small window when an agent in Orca asks you something, even while you're in another app. Answer Claude Code and OpenCode there, or jump to the chat for other agents. Works on Windows, macOS and Linux.
+**TL;DR:** Ask Me opens a small window when an agent in Orca asks you something, even while you're in another app. Answer Claude Code in the popup, and OpenCode too after enabling its integration; for other agents, jump to the chat. Works on Windows, macOS and Linux.
 
 <img src="media/cover.png" alt="Ask Me: an agent's question in a small window, on top of a page about folding a paper crane">
 
 Ever come back to Orca after browsing, only to find your agent had been waiting an hour for you to pick an option?
 
-That's why I made Ask Me. When an agent in Orca needs an answer while you're in another app, the question opens in a small window. Answer Claude Code and OpenCode right there. For the others, one click takes you to the chat.
+That's why I made Ask Me. When an agent in Orca needs an answer while you're in another app, the question opens in a small window. Answer Claude Code right there; turn on OpenCode's integration to answer OpenCode there too. For the others, one click takes you to the chat.
 
 The popup doesn't take your keyboard, so whatever you were typing keeps going to the app you were in until you click the popup.
 
@@ -17,7 +17,7 @@ It works with Orca on Windows, macOS and Linux.
 | Agent | What opens a popup | Where you answer |
 | --- | --- | --- |
 | **Claude Code** | Multiple-choice questions, and replies that end with a question | In the popup |
-| **OpenCode** | Questions submitted through OpenCode's question forms. These can include questions without options. | In the popup, with OpenCode 2.5 or newer |
+| **OpenCode** | Questions submitted through OpenCode's question forms. These can include questions without options. | In the popup, after enabling its integration (OpenCode 2.5 or newer) |
 | **Other agents in Orca** | Questions sent through supported question tools, including questions without choices. | In the chat. **Go to the chat** takes you there. |
 
 <img src="media/demo.gif" alt="A popup asks where exported files should go. Downloads is picked and sent. A second popup is folded into an icon, opened again and answered.">
