@@ -6,6 +6,8 @@
 
 <img src="media/cover.png" alt="Ask Me: 종이접기 글을 보는 중에 에이전트의 질문이 작은 창으로 뜬 모습">
 
+<p align="center"><a href="https://github.com/impinethanku/ask-me-for-orca/releases"><img src="media/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="media/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="media/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#%EC%84%A4%EC%B9%98"><img src="media/badges/platforms.svg" alt="platforms" height="28"></a></p>
+
 딴 데 보다가 Orca로 돌아왔더니, 에이전트가 하나만 골라 달라며 한 시간째 기다리고 있던 적 있나요?
 
 그래서 Ask Me를 만들었습니다. 다른 앱을 쓰는 동안 Orca의 에이전트가 질문하면 작은 창이 뜹니다. Claude Code에는 거기서 바로 답하고, OpenCode는 연동을 켜면 거기서 답할 수 있습니다. 다른 에이전트는 버튼을 눌러 그 채팅으로 가면 됩니다.
@@ -241,5 +243,3 @@ python3 ~/.ask-popup-orca/app/manage_hooks.py uninstall
 © 2026 impinethanku · [MIT License](LICENSE)
 
 Microsoft WebView2를 쓰고 Geist 글꼴이 들어 있습니다. 두 라이선스는 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)에 있습니다.
-
-<p align="center"><a href="https://github.com/impinethanku/ask-me-for-orca/releases"><img src="media/badges/release.svg" alt="release" height="28"></a> <a href="LICENSE"><img src="media/badges/license.svg" alt="license" height="28"></a> <a href="https://orca.dev/download"><img src="media/badges/orca.svg" alt="Orca version" height="28"></a> <a href="#%EC%84%A4%EC%B9%98"><img src="media/badges/platforms.svg" alt="platforms" height="28"></a></p>
