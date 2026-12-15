@@ -8,6 +8,8 @@
 
 <img src="media/cover.png" alt="Ask Me: an agent's question in a small window, on top of a page about folding a paper crane">
 
+https://github.com/user-attachments/assets/9b9d6f5e-6c6a-46ea-afc4-07a5a653653c
+
 Ever come back to Orca after browsing, only to find your agent had been waiting an hour for you to pick an option?
 
 That's why I made Ask Me. When an agent in Orca needs an answer while you're in another app, the question opens in a small window. Answer Claude Code right there; turn on OpenCode's integration to answer OpenCode there too. For the others, one click takes you to the chat.
