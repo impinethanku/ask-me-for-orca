@@ -202,8 +202,8 @@ def log(m):
                     return  # Can't make room: drop the line so the two files never pass twice the limit.
             with open(LOG, "ab") as f:
                 f.write(line.replace(b"\n", os.linesep.encode()))
-    except OSError:
-        pass
+    except Exception:
+        pass  # A log line must never stop the hook or the popup.
 
 
 def idle_sec():

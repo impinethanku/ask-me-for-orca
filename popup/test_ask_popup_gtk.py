@@ -212,17 +212,17 @@ class GTKHelpers:
                 time.sleep(.06)
             return check()
 
-        base = text().count("x")
+        base = text()
         for _ in range(10):
             run("xdotool", "type", "--clearmodifiers", "--", "x")
-            if wait_for(lambda: text().count("x") > base, 1):
+            if wait_for(lambda: len(text()) > len(base), 1):
                 break
         else:
             self.fail("The answer box never took keyboard input")
         settled_since = None
         until = time.monotonic() + 5
         while time.monotonic() < until:
-            extra = text().count("x") - base
+            extra = len(text()) - len(base)
             if extra > 0:
                 for _ in range(extra):
                     run("xdotool", "key", "--clearmodifiers", "BackSpace")
@@ -232,11 +232,10 @@ class GTKHelpers:
             elif time.monotonic() - settled_since >= .6:
                 break
             time.sleep(.15)
-        self.assertEqual(text().count("x"), base, "Focus check letters were left in the answer")
-        before = text()
+        self.assertEqual(text(), base, "The focus check did not leave the answer as it was")
         run("xdotool", "type", "--clearmodifiers", "--delay", "20", "--", value)
-        self.assertTrue(wait_for(lambda: value in text() and len(text()) >= len(before) + len(value), 4),
-                        "Typed text did not arrive whole: %r" % (text(),))
+        arrived = lambda: len(text()) == len(base) + len(value) and value in text() and text().replace(value, "", 1) == base
+        self.assertTrue(wait_for(arrived, 4), "Typed text did not arrive whole: %r" % (text(),))
 
     def key(self, name):
         run("xdotool", "key", "--clearmodifiers", name)
