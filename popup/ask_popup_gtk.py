@@ -490,8 +490,10 @@ class Popup:
                     self.window.destroy()
                     return False
             except RuntimeError as exc:
-                self.abort(str(exc))
-                return False
+                # Losing the idle check later only turns off closing for being away; the question stays open.
+                print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
+                self.idle.close()
+                self.idle = None
         return True
 
     def check_board(self):
