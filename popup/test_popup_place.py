@@ -50,7 +50,9 @@ def end_webviews(folder, timeout=10):
 
 
 def end_tree(proc):
-    """Kill a popup and every process it started (WebView2 included)."""
+    """Kill a popup and every process it started (WebView2 included) while the popup still runs.
+    Once it has exited its tree can't be found; in these tests its only children are WebView2 processes
+    (no link is opened), and end_webviews() closes those by their profile folder."""
     if proc.poll() is None:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=0x08000000)
 

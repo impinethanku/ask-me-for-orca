@@ -176,6 +176,13 @@ def main():
     discovered, outcome, load_errors = run_tests(1 if args.quiet else 2)
 
     if args.update_expected:
+        broken = [t for t in outcome if t.startswith(FAILED_IMPORT)] + list(load_errors)
+        if broken:
+            # A module that failed to import has no IDs here, so rewriting the list would drop its tests.
+            print("expected_tests.json not changed: fix the import errors first")
+            for b in broken:
+                print("  " + b[-300:])
+            return 1
         # Modules skipped at import on this OS keep the IDs another OS found.
         skipped_modules = [t[len(MODULE_SKIP):] + "." for t in outcome if t.startswith(MODULE_SKIP)]
         kept = [e for e in expected if any(e.startswith(m) for m in skipped_modules)]
