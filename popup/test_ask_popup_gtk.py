@@ -164,6 +164,7 @@ class GTKHelpers:
             elif time.monotonic() - still_since >= .5:
                 return
             time.sleep(.1)
+        self.fail("Popup window kept changing size or place: last %r" % (last,))
 
     def find_window(self, title, proc):
         until = time.monotonic() + 12
