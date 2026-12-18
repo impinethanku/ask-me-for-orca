@@ -554,6 +554,12 @@ class Popup:
                 self.idle.close()
             except Exception:
                 pass  # Closing the away check must not stop the rest of the cleanup.
+        try:
+            self.finish()
+        finally:
+            self.Gtk.main_quit()  # Whatever failed above, the window process must still end.
+
+    def finish(self):
         clear_place(self.place_path)
         if self.spec.get("fold"):
             try:
@@ -576,7 +582,6 @@ class Popup:
             except OSError as exc:
                 print("Ask Me GTK result write failed: " + str(exc), file=sys.stderr)
                 self.failed = True
-        self.Gtk.main_quit()
 
     def save_draft(self):
         if not self.draft.get("has"):

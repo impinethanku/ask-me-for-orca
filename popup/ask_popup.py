@@ -721,12 +721,15 @@ def show(spec, session, away=True):
     board_put(spec, not spec.get("view"))
     past = live.remember(spec, spec["who"], chat or "", data["cwd"], terminal)
     live.put(sid, spec, spec["who"])
-    if sys.platform == "linux" and os.environ.get("DISPLAY"):
-        # A screen was found after all: the panel's "no screen" warning (worker/main.mjs) goes by this mark.
-        (ask_config.LIVE / NO_X11_MARK).unlink(missing_ok=True)
     got = None
     try:
         got = run_ui(spec, session, live_id=sid)
+        if got is not None and sys.platform == "linux" and not no_x11:
+            # The popup opened, so there is a screen: the panel's "no screen" warning (worker/main.mjs) goes by this mark.
+            try:
+                (ask_config.LIVE / NO_X11_MARK).unlink(missing_ok=True)
+            except OSError:
+                pass
         if got and not got.get("_board") and (got.pop("_late", False) or session.cancelled() or live.path(sid, "hold").exists()):
             saved = save_late_answer(spec, got)
             if saved:
