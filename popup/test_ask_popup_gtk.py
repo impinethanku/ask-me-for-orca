@@ -236,6 +236,10 @@ class GTKHelpers:
         run("xdotool", "type", "--clearmodifiers", "--delay", "20", "--", value)
         # A late probe letter or a lost one makes this fail instead of passing with the wrong answer.
         self.assertTrue(wait_for(lambda: text() == value, 4), "Typed text is not exactly %r: %r" % (value, text()))
+        held_until = time.monotonic() + .6
+        while time.monotonic() < held_until:
+            self.assertEqual(text(), value, "The answer changed after typing")
+            time.sleep(.06)
 
     def key(self, name):
         run("xdotool", "key", "--clearmodifiers", name)
