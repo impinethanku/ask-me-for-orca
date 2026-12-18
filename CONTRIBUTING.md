@@ -2,12 +2,10 @@
 
 Issues and pull requests are welcome, in English or Korean. For anything bigger than a fix, open an issue first so we can agree on it.
 
-You need Windows, Python 3.10 or newer and Orca 1.4.248 or newer. From the repository folder:
+You need Orca 1.4.248 or newer and, as in the README, Python 3.10 or newer on Windows or Python 3.9 or newer on macOS and Linux. From the repository folder:
 
 ```sh
-cd popup
-python -m unittest test_ask_popup
-cd ..
+python scripts/check_ran.py
 orca plugin types .
 orca plugin test .
 orca plugin validate .
@@ -15,6 +13,20 @@ orca plugin validate .
 
 To try your copy, add the folder under Settings → Plugins → Development folders.
 
+## Tests on each OS
+
+`scripts/check_ran.py` runs every test under `popup/` and fails when a test fails, when a test in `scripts/expected_tests.json` didn't run, or when a test was skipped on an OS that `scripts/allowed_skips.json` doesn't list for it. Pull requests run it on Windows, Ubuntu 24.04 and macOS 15.
+
+| OS | Command | Runs for real |
+|---|---|---|
+| Windows | `python scripts/check_ran.py` | The WebView2 popup, the fallback window and placement, off-screen |
+| macOS | `/usr/bin/python3 scripts/check_ran.py` | The macOS popup window, off-screen |
+| Linux | `xvfb-run -a -s "-screen 0 1280x1024x24" python3 scripts/check_ran.py` with `GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 ASK_ME_REQUIRE_GTK=1` | The GTK popup, on a virtual screen only |
+
+On Linux the tests also need `python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libxss1 xvfb openbox x11-utils xdotool xclip scrot`.
+
+- A skip in `allowed_skips.json` means the test can't run on that OS, such as the macOS window on Windows. Any other skip fails the check.
+- After you add, rename or remove a test, run `python scripts/check_ran.py --update-expected` and commit the changed list.
 - The tests use a temporary folder, so your Claude Code settings aren't touched.
 - Use made-up questions in tests, issues and screenshots.
 - Screen text comes in English and Korean. If you only know one, leave the other to us.

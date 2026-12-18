@@ -1,0 +1,295 @@
+{
+ "test_ask_popup.LifecycleTests.test_orca_reached_through_a_link_is_still_running": {
+  "linux": "Windows junction",
+  "mac": "Windows junction"
+ },
+ "test_ask_popup.LifecycleTests.test_orca_reached_through_a_symlink_is_still_running": {
+  "windows": "POSIX symlink"
+ },
+ "test_ask_popup.OtherAgentTests.test_fallback_indexed_questions_return_separate_answers": {
+  "linux": "Windows fallback GUI",
+  "mac": "Windows fallback GUI"
+ },
+ "test_ask_popup.OtherAgentTests.test_fallback_view_has_no_editable_options_or_memo": {
+  "linux": "Windows fallback GUI",
+  "mac": "Windows fallback GUI"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_board_draft_preserves_text": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_concurrent_reservations_hold_separate_slots": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_content_height_changes_with_question_length": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_double_scale_window_and_content": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_fold_icon_mouse_and_external_unfold": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_folded_icons_never_cover_an_open_popup": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_header_drag_moves_window_and_remains_there": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_idle_closes_without_draft": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_idle_keeps_active_draft": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_idle_zero_disables_auto_close": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_limited_workarea_uses_another_column": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_multi_choice_mouse_send": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_no_display_and_check": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_open_link_uses_fake_command": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_owner_exit_keeps_draft": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_real_clipboard_image_attachment": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_reservation_resize_keeps_bottom_and_avoids_overlap": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_simultaneous_popups_stack_and_cleanup": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_single_choice_mouse_send_and_capture": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_skip_and_close": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_skip_focus_app_raises_target": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_skip_raises_nonfocusable_clock": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_text_keyboard_send_and_capture": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_timeout_saves_edited_draft": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_web_process_crash_exits_three_and_restores_draft": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKWorkareaTests.test_height_limit_uses_work_area_not_screen": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_popup_mac.MacPopupTests.test_a_large_image_arrives_whole": {
+  "windows": "macOS window",
+  "linux": "macOS window"
+ },
+ "test_popup_mac.MacPopupTests.test_a_page_that_never_draws_ends_with_3": {
+  "windows": "macOS window",
+  "linux": "macOS window"
+ },
+ "test_popup_mac.MacPopupTests.test_fold_and_unfold": {
+  "windows": "macOS window",
+  "linux": "macOS window"
+ },
+ "test_popup_mac.MacPopupTests.test_popups_stack_and_a_full_stack_folds": {
+  "windows": "macOS window",
+  "linux": "macOS window"
+ },
+ "test_popup_mac.MacPopupTests.test_sends_the_choice_the_note_and_the_image": {
+  "windows": "macOS window",
+  "linux": "macOS window"
+ },
+ "test_popup_mac.MacPopupTests.test_time_out_board_answer_and_a_gone_hook_keep_the_draft": {
+  "windows": "macOS window",
+  "linux": "macOS window"
+ },
+ "test_popup_place.PopupPlaceTests.test_busy_lock_shows_the_question_without_writing": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_dead_live_record_does_not_take_space": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_fallback_test_window_records_its_offscreen_slot": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_fallback_window_does_not_cover_another_question": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_fold_icon_claims_space": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_full_stack_uses_the_next_column": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_gap_search": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_growth_preserves_bottom_and_stops_at_popup_above": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_two_processes_reserve_different_slots": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_popup_place.PopupPlaceTests.test_unfolded_popup_stays_open_after_size_message": {
+  "linux": "Windows PowerShell placement",
+  "mac": "Windows PowerShell placement"
+ },
+ "test_posix.PosixTests.test_bundled_cli_is_asked_when_orca_is_not_on_the_path": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_crashed_session_releases_lock_and_stale_cancel": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_fake_mac_window_and_code_three": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_linux_screen_is_found_through_the_same_orca": {
+  "windows": "POSIX only",
+  "mac": "reads /proc"
+ },
+ "test_posix.PosixTests.test_live_lock_across_processes_and_crash": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_live_lock_shared_across_runtime_environments": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_mac_helper_belongs_to_the_running_app": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_mac_lsappinfo_display_name_and_asn": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_mac_running_apps_are_the_ones_with_a_dock_icon": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_mac_skip_front_app_from_lsappinfo": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_posix_hook_command_and_opencode_template": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_private_lock_directory": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_program_of_running_and_exited_process": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_question_answer_through_fake_linux_window": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_session_duplicate_cancel_and_reopen": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_session_shared_across_runtime_environments": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_two_processes_racing_for_one_session": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_unknown_idle_and_front_are_not_skipped": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_x11_window_pid_and_mac_front_app": {
+  "windows": "POSIX only"
+ },
+ "test_typing_close.TypingCloseTests.test_board_answer_saves_draft_with_selection_photo_and_history": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_board_answer_waits_for_busy_window_to_save_draft": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_cancelled_board_answer_keeps_its_popup_draft": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_close_clears_the_record_when_no_popup_is_running": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_close_signals_without_deleting_live_record": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_dead_popup_marker_does_not_protect_new_popup": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_done_and_close_in_both_orders_keep_typed_answer": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_empty_popup_closes_but_typing_latches_until_send": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_first_letter_marker_after_close_signal_is_kept": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_hook_exit_connects_draft_to_single_history_entry": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_late_answer_survives_hook_cancel_for_all_modes": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_real_ui_scripts_create_and_clear_typing_marker": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ },
+ "test_typing_close.TypingCloseTests.test_renderer_crash_restores_text_choices_and_images": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions"
+ }
+}

@@ -13,6 +13,9 @@ import unittest
 import zlib
 import struct
 
+if not sys.platform.startswith("linux"):
+    raise unittest.SkipTest("The GTK popup is the Linux window")
+
 import ask_config
 import ask_popup
 import ask_popup_gtk
@@ -57,17 +60,36 @@ def await_width(get_width, expected, timeout=8):
     return False
 
 
-class GTKPopupTests(unittest.TestCase):
+def workarea_height():
+    """The work area height openbox publishes, read without GDK so the test doesn't reuse the popup's own code."""
+    found = re.search(r"=\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)", run("xprop", "-root", "_NET_WORKAREA", timeout=5).stdout)
+    return int(found.group(4)) if found else None
+
+
+class GTKHelpers:
+    RC = None  # an openbox rc.xml for this class, or None for openbox's defaults
+
     @classmethod
     def setUpClass(cls):
         if (not os.environ.get("DISPLAY") or os.environ.get("GDK_BACKEND") != "x11"
                 or os.environ.get("LIBGL_ALWAYS_SOFTWARE") != "1"):
-            raise RuntimeError("Run only with GDK_BACKEND=x11 and LIBGL_ALWAYS_SOFTWARE=1 under xvfb-run")
+            # These windows must never open on a real screen. CI sets ASK_ME_REQUIRE_GTK=1 so a skip fails there.
+            why = "Run only with GDK_BACKEND=x11 and LIBGL_ALWAYS_SOFTWARE=1 under xvfb-run"
+            if os.environ.get("ASK_ME_REQUIRE_GTK") == "1":
+                raise RuntimeError(why)
+            raise unittest.SkipTest(why)
         check = run("xdpyinfo", timeout=5).stdout
         if "X.Org" not in check and "Xvfb" not in check:
             raise RuntimeError("This test requires an Xvfb display")
-        cls.wm = subprocess.Popen(["openbox", "--sm-disable"],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if run("pgrep", "-x", "openbox", check=False, timeout=5).returncode == 0:
+            raise RuntimeError("Another openbox is already running on this display")
+        command = ["openbox", "--sm-disable"]
+        if cls.RC:
+            cls.rc = tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False)
+            cls.rc.write(cls.RC)
+            cls.rc.close()
+            command += ["--config-file", cls.rc.name]
+        cls.wm = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(.6)
         RESULTS.mkdir(parents=True, exist_ok=True)
 
@@ -79,6 +101,8 @@ class GTKPopupTests(unittest.TestCase):
         except subprocess.TimeoutExpired:
             cls.wm.kill()
             cls.wm.wait(timeout=5)
+        if cls.RC:
+            os.unlink(cls.rc.name)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="ask_gtk_test_")
@@ -176,6 +200,8 @@ class GTKPopupTests(unittest.TestCase):
         self.assertTrue(output.is_file(), stderr.decode("utf-8", "replace")[-1000:])
         return json.loads(output.read_text(encoding="utf-8"))
 
+
+class GTKPopupTests(GTKHelpers, unittest.TestCase):
     def test_single_choice_mouse_send_and_capture(self):
         question = {"question": "어떤 옵션을 선택할까요?", "header": "선택",
                     "multiSelect": False, "options": [{"label": "첫 번째", "description": "간단한 설명"},
@@ -529,7 +555,8 @@ class GTKPopupTests(unittest.TestCase):
         long, lw, lo = self.popup(text="상세 질문에 답해 주세요.\n\n" + ("문단 내용을 확인해 주세요. " * 12 + "\n\n") * 9)
         long_height = self.geometry(lw)[3]
         self.assertGreater(long_height, short_height, (short_height, long_height))
-        self.assertLessEqual(long_height, 850)
+        # The popup stops at 85% of the work area. GTKWorkareaTests checks it with a work area smaller than the screen.
+        self.assertLessEqual(long_height, int(workarea_height() * .85))
         slot = json.loads((self.root / "popup2.place").read_text())
         self.assertEqual(slot["Height"], long_height)
         self.click(lw, 573, 25)
@@ -550,6 +577,23 @@ class GTKPopupTests(unittest.TestCase):
         slots = [json.loads(path.read_text()) for path in paths]
         self.assertEqual(len({(s["Top"], s["Column"]) for s in slots}), 3, slots)
         self.assertTrue(all(s["Test"] for s in slots))
+
+
+class GTKWorkareaTests(GTKHelpers, unittest.TestCase):
+    """A panel-like 200px top margin makes the work area smaller than the screen."""
+    RC = ('<?xml version="1.0"?><openbox_config xmlns="http://openbox.org/3.4/rc">'
+          "<margins><top>200</top><bottom>0</bottom><left>0</left><right>0</right></margins></openbox_config>")
+
+    def test_height_limit_uses_work_area_not_screen(self):
+        screen_h = int(re.search(r"dimensions:\s+\d+x(\d+)", run("xdpyinfo", timeout=5).stdout).group(1))
+        until = time.monotonic() + 5
+        while workarea_height() != screen_h - 200 and time.monotonic() < until:
+            time.sleep(.1)
+        self.assertEqual(workarea_height(), screen_h - 200, "openbox did not apply the 200px margin")
+        long, window, output = self.popup(text="상세 질문에 답해 주세요.\n\n" + ("문단 내용을 확인해 주세요. " * 12 + "\n\n") * 9)
+        self.assertEqual(self.geometry(window)[3], int((screen_h - 200) * .85))
+        self.click(window, 573, 25)
+        self.result(long, output)
 
 
 if __name__ == "__main__":

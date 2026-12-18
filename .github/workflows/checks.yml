@@ -9,10 +9,28 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  tests:
+  # Each job runs every popup test; check_ran.py fails if an expected test didn't run
+  # or was skipped without an entry in scripts/allowed_skips.json for that OS.
+  windows:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python -m unittest test_ask_popup
-        working-directory: popup
+      - run: python scripts/check_ran.py --os windows
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libxss1 xvfb openbox x11-utils xdotool xclip scrot procps
+      - run: xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/python3 scripts/check_ran.py --os linux
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          ASK_ME_REQUIRE_GTK: "1"
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: /usr/bin/python3 scripts/check_ran.py --os mac

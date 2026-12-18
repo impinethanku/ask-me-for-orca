@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 import ask_config
+from test_popup_place import end_tree, end_webviews
 import ask_popup
 import live
 from popup_session import PopupSession
@@ -61,6 +62,7 @@ class TypingCloseTests(unittest.TestCase):
                         raise
                     time.sleep(.5)  # WebView2 may hold its test profile briefly after the window exits.
         self.addCleanup(cleanup)
+        self.addCleanup(end_webviews, self.folder.name)  # runs before cleanup: WebView2 first, then the folder
         self.root = Path(self.folder.name)
         self.live_dir = self.root / "live"
         self.live_dir.mkdir()
@@ -81,7 +83,8 @@ class TypingCloseTests(unittest.TestCase):
         p = patch.object(ask_popup, "mode", "stop", create=True)
         p.start()
         self.addCleanup(p.stop)
-        self.cfg = ask_config.default_values() | {"BOARD_SYNC": False, "ATTACH_DIR": str(self.root)}
+        # AWAY_SEC 0: the real window measures the PC's real idle time, so a tester away for 3 minutes would close it.
+        self.cfg = ask_config.default_values() | {"BOARD_SYNC": False, "ATTACH_DIR": str(self.root), "AWAY_SEC": 0}
         p = patch.object(ask_config, "load", return_value=(self.cfg, None))
         p.start()
         self.addCleanup(p.stop)
@@ -495,8 +498,7 @@ class TypingCloseTests(unittest.TestCase):
                             if not seen or seen[-1] != exists:
                                 seen.append(exists)
                             time.sleep(.025)
-                        if process.poll() is None:
-                            process.kill()
+                        end_tree(process)
                         stdout, stderr = process.communicate(timeout=5)
                     detail = f"{ui}/{kind}: states={seen}, exit={process.returncode}, stderr={stderr[-400:]!r}, stdout={stdout[-200:]!r}"
                     self.assertEqual(process.returncode, 0, detail)

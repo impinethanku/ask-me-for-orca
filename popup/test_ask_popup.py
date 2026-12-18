@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -131,7 +132,9 @@ class ConfigTests(unittest.TestCase):
                 ask_config.save_values(ask_settings.from_form(raw, "ko"))
                 saved = json.loads(local.read_text(encoding="utf-8"))
                 # Keys already in the file stay even when equal to the defaults; app names in any form are stored one way.
-                self.assertEqual(saved, {"WAIT_SEC": 1500, "LANGUAGE": "ko", "SKIP_FRONT": ["Code.exe", "orca.exe"],
+                # Windows compares the front app as "orca.exe"; macOS and Linux by the bare name.
+                apps = ["Code.exe", "orca.exe"] if os.name == "nt" else ["Code", "orca"]
+                self.assertEqual(saved, {"WAIT_SEC": 1500, "LANGUAGE": "ko", "SKIP_FRONT": apps,
                                          "IDLE_SKIP": 0, "FOCUS_APP": "Orca"})
                 self.assertEqual(ask_settings.from_form(dict(raw, AWAY_SEC="90", AWAY_SEC_unit="s"), "en")["AWAY_SEC"], 90)
                 # Older form values without switches or units are read as seconds.
@@ -175,7 +178,11 @@ class ConfigTests(unittest.TestCase):
                 hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
                 popup = [h for e in hooks.values() for g in e for h in g["hooks"] if manage_hooks.hook_path(h)]
                 self.assertEqual(len(popup), 4)
-                self.assertTrue(all(h["args"][0] == str(manage_hooks.SCRIPT) for h in popup))
+                if os.name == "nt":  # Windows hooks pass the script in args; macOS and Linux in one command line.
+                    self.assertTrue(all(h["args"][0] == str(manage_hooks.SCRIPT) for h in popup))
+                else:
+                    self.assertTrue(all("args" not in h and shlex.split(h["command"])[1] == str(manage_hooks.SCRIPT)
+                                        for h in popup))
                 rest = sorted(h["command"] for e in hooks.values() for g in e for h in g["hooks"] if not manage_hooks.hook_path(h))
                 self.assertEqual(rest, ["guard", "notify"])
             manage_hooks.update(path, install=False)
@@ -183,7 +190,6 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["keep"], 7)
 
 
-@unittest.skipUnless(os.name == "nt", "Windows session events")
 class SessionTests(unittest.TestCase):
     def test_duplicate_sessions_app_reply_and_stale_pid(self):
         sid, other_sid = uuid4().hex, uuid4().hex
@@ -257,7 +263,6 @@ class FakeWindow:
         return self.returncode
 
 
-@unittest.skipUnless(WINDOWS, "Windows session events")
 class BoardTests(unittest.TestCase):
     """BOARD_SYNC: an answer counts only for the question asked now."""
 
@@ -324,6 +329,7 @@ class BoardTests(unittest.TestCase):
             with patch.multiple(ask_popup, create=True, config=config, data=data, mode="pre", **paths), \
                     patch.object(ask_config, "LAST_CALL", Path(directory, "lastcall")), \
                     patch.object(ask_popup, "idle_sec", return_value=0), patch.object(ask_popup, "front_exe", return_value=""), \
+                    patch.object(ask_popup, "away_supported", return_value=False), \
                     patch.object(ask_popup.subprocess, "Popen", FakeWindow), redirect_stdout(output):
                 worker = threading.Thread(target=board_app, daemon=True)
                 worker.start()
@@ -378,7 +384,6 @@ ask_popup.run_ui = window
 sys.exit(ask_popup.main())"""
 
 
-@unittest.skipUnless(WINDOWS, "Windows hooks")
 class HookProcessTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -599,7 +604,6 @@ class LogTests(unittest.TestCase):
             self.assertEqual(Path(str(log) + ".1").stat().st_size, 400_000)
 
 
-@unittest.skipUnless(WINDOWS, "Windows session events")
 class PreviewTests(unittest.TestCase):
     def test_a_second_preview_does_not_open(self):
         opened = []
@@ -652,7 +656,10 @@ class OpenChatTests(unittest.TestCase):
 class SavedAnswerTests(unittest.TestCase):
     def test_only_a_saved_answer_that_is_still_there_opens(self):
         opened = []
-        with tempfile.TemporaryDirectory() as folder, patch.object(plugin_bridge.os, "startfile", opened.append, create=True):
+        # Windows opens it with startfile, macOS with open, Linux with xdg-open.
+        popen = lambda command, **_: opened.append(Path(command[-1]))
+        with tempfile.TemporaryDirectory() as folder, patch.object(plugin_bridge.os, "startfile", opened.append, create=True), \
+                patch.object(plugin_bridge.subprocess, "Popen", popen):
             saved, program = Path(folder, "draft_1.txt"), Path(folder, "a.exe")
             saved.write_text("x", encoding="utf-8")
             program.write_bytes(b"")
@@ -683,9 +690,14 @@ class SkipWordTests(unittest.TestCase):
 
 class SkipFolderTests(unittest.TestCase):
     def test_full_paths_skip_the_folder_and_below_and_parts_match_anywhere(self):
-        cases = [("C:/work/gallery/sub", ["C:/work/gallery"], True), ("C:/work/gallery_backup", ["C:/work/gallery"], False),
-                 ("C:/work/gallery/sub", ["C:\\work\\gallery"], True), ("C:\\Work\\Gallery", ["c:/work/gallery/"], True),
-                 ("C:/w/scratch-1", ["scratch"], True), ("\\\\nas\\shared", ["\\\\nas\\share"], False), ("", ["C:/x"], False)]
+        if os.name == "nt":
+            cases = [("C:/work/gallery/sub", ["C:/work/gallery"], True), ("C:/work/gallery_backup", ["C:/work/gallery"], False),
+                     ("C:/work/gallery/sub", ["C:\\work\\gallery"], True), ("C:\\Work\\Gallery", ["c:/work/gallery/"], True),
+                     ("C:/w/scratch-1", ["scratch"], True), ("\\\\nas\\shared", ["\\\\nas\\share"], False), ("", ["C:/x"], False)]
+        else:  # Paths are case-sensitive here and full paths start with /.
+            cases = [("/work/gallery/sub", ["/work/gallery"], True), ("/work/gallery_backup", ["/work/gallery"], False),
+                     ("/work/gallery", ["/work/gallery/"], True), ("/Work/Gallery", ["/work/gallery"], False),
+                     ("/w/scratch-1", ["scratch"], True), ("", ["/x"], False)]
         for cwd, entries, skipped in cases:
             self.assertEqual(ask_popup.skipped_folder(cwd, entries), skipped, (cwd, entries))
 
@@ -748,11 +760,16 @@ class PopupPageTests(unittest.TestCase):
     def test_both_languages_have_the_same_labels(self):
         self.assertEqual(ask_config.LABELS["en"].keys(), ask_config.LABELS["ko"].keys())
 
-@unittest.skipUnless(WINDOWS and lifecycle, "Windows processes")
+# The interpreter binary itself: on macOS /usr/bin/python3 is a launcher that execs another file, so a child
+# started from sys.executable changes its program path a moment after it starts.
+PYTHON = (lifecycle.program_of(os.getpid()) if lifecycle else "") or sys.executable
+
+
+@unittest.skipUnless(lifecycle, "lifecycle module missing")
 class LifecycleTests(unittest.TestCase):
     def setUp(self):
         lifecycle.DISABLED.unlink(missing_ok=True)
-        self.orca = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.orca = subprocess.Popen([PYTHON, "-c", "import time; time.sleep(60)"])
         self.exe = lifecycle.program_of(self.orca.pid)
         self.real_plugin_on = lifecycle.plugin_on
         self.says = None  # What the Orca CLI would answer; None: it can't be asked.
@@ -780,7 +797,7 @@ class LifecycleTests(unittest.TestCase):
         self.orca.wait()
         self.assertFalse(lifecycle.watch(grace=2, step=0.1))
         self.assertFalse(lifecycle.inactive())
-        self.orca = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.orca = subprocess.Popen([PYTHON, "-c", "import time; time.sleep(60)"])
         self.beat(age=30)
         import threading
         later = threading.Timer(0.3, self.beat)
@@ -834,10 +851,20 @@ class LifecycleTests(unittest.TestCase):
 
     def test_plugin_state_is_read_from_the_cli(self):
         with tempfile.TemporaryDirectory() as directory:
-            cli = Path(directory, "resources", "bin", "orca.cmd")
+            # The CLI next to the app, where bundled_clis() looks on each OS, answering with list.json.
+            if WINDOWS:
+                info = {"exe": str(Path(directory, "Orca.exe"))}
+            elif sys.platform == "darwin":
+                info = {"exe": str(Path(directory, "Orca.app", "Contents", "MacOS", "Orca"))}
+            else:
+                info = {"exe": str(Path(directory, "orca"))}
+            cli = lifecycle.bundled_clis(info["exe"])[0]
             cli.parent.mkdir(parents=True)
-            cli.write_text('@type "%~dp0list.json"\r\n')
-            info = {"exe": str(Path(directory, "Orca.exe"))}
+            if WINDOWS:
+                cli.write_text('@type "%~dp0list.json"\r\n')
+            else:
+                cli.write_text('#!/bin/sh\ncat "$(dirname "$0")/list.json"\n')
+                cli.chmod(0o755)
             for status, expected in (("idle", True), ("running", True), ("disabled", False), ("pending", False),
                                      (None, False)):
                 plugins = [{"pluginKey": "a.other", "status": "running"}]
@@ -849,6 +876,7 @@ class LifecycleTests(unittest.TestCase):
             (cli.parent / "list.json").write_text("not json")
             self.assertIsNone(self.real_plugin_on(info))
 
+    @unittest.skipUnless(WINDOWS, "Windows junction")
     def test_orca_reached_through_a_link_is_still_running(self):
         """The worker may name Orca by a junction or symlink; Windows names the file it points to."""
         with tempfile.TemporaryDirectory() as directory:
@@ -864,6 +892,21 @@ class LifecycleTests(unittest.TestCase):
                 process.kill()
                 process.wait()
                 os.rmdir(link)
+
+    @unittest.skipIf(WINDOWS, "POSIX symlink")
+    def test_orca_reached_through_a_symlink_is_still_running(self):
+        """On Linux and macOS the worker may name Orca through a symlink to the real program."""
+        with tempfile.TemporaryDirectory() as directory:
+            real = Path(PYTHON)
+            link = Path(directory, "orca-link")
+            link.symlink_to(real)
+            process = subprocess.Popen([str(link), "-c", "import time; time.sleep(60)"])
+            try:
+                self.assertTrue(lifecycle.orca_running({"pid": process.pid, "exe": str(link)}))
+                self.assertFalse(lifecycle.orca_running({"pid": process.pid, "exe": str(Path(directory, "other"))}))
+            finally:
+                process.kill()
+                process.wait()
 
     def test_stale_heartbeat_with_orca_running(self):
         self.assertFalse(lifecycle.inactive())  # No plugin at all.
