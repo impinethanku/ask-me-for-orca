@@ -491,7 +491,7 @@ class Popup:
                     self.reason, self.result = "away", {"away": True}
                     self.window.destroy()
                     return False
-            except RuntimeError as exc:
+            except Exception as exc:
                 # Losing the idle check later only turns off closing for being away; the question stays open.
                 print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
                 idle, self.idle, self.away_sec = self.idle, None, 0
@@ -550,7 +550,10 @@ class Popup:
             return
         self.closed = True
         if self.idle:
-            self.idle.close()
+            try:
+                self.idle.close()
+            except Exception:
+                pass  # Closing the away check must not stop the rest of the cleanup.
         clear_place(self.place_path)
         if self.spec.get("fold"):
             try:

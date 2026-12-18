@@ -721,6 +721,9 @@ def show(spec, session, away=True):
     board_put(spec, not spec.get("view"))
     past = live.remember(spec, spec["who"], chat or "", data["cwd"], terminal)
     live.put(sid, spec, spec["who"])
+    if sys.platform == "linux" and os.environ.get("DISPLAY"):
+        # A screen was found after all: the panel's "no screen" warning (worker/main.mjs) goes by this mark.
+        (ask_config.LIVE / NO_X11_MARK).unlink(missing_ok=True)
     got = None
     try:
         got = run_ui(spec, session, live_id=sid)

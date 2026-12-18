@@ -89,11 +89,17 @@ class GTKHelpers:
             cls.rc.write(cls.RC)
             cls.rc.close()
             command += ["--config-file", cls.rc.name]
-        cls.wm = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(.6)
+        cls.wm_log = tempfile.TemporaryFile()  # A file, not a pipe: a full pipe would stall openbox.
+        cls.wm = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=cls.wm_log)
+        # openbox quits soon after starting when another window manager holds this display,
+        # even one without the EWMH check above.
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until and cls.wm.poll() is None:
+            time.sleep(.1)
         if cls.wm.poll() is not None:
-            # openbox quits at once when another window manager holds this display, even one without the EWMH check.
-            raise RuntimeError("openbox could not start: another window manager is running on this display")
+            cls.wm_log.seek(0)
+            err = cls.wm_log.read().decode(errors="replace").strip()
+            raise RuntimeError("openbox exited with code %s: %s" % (cls.wm.returncode, err or "no message"))
         RESULTS.mkdir(parents=True, exist_ok=True)
 
     @classmethod
