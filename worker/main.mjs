@@ -282,8 +282,13 @@ export default async function activate(orca) {
     (reading ??= (async () => {
       try {
         open = await readOpen()
-        // An open popup means the hook found a screen after all (lifecycle.py use_screen), so the warning is wrong now.
-        if (webviewProblem === 'xwayland' && open.length) webviewProblem = ''
+        if (process.platform === 'linux' && !process.env.DISPLAY) {
+          // The hook may still find a screen (lifecycle.py use_screen). It leaves NO_X11_MARK when it can't;
+          // an open popup means it could.
+          const noScreen = await access(join(LIVE, '.no_xwayland_notice')).then(() => true, () => false)
+          if (noScreen) webviewProblem = 'xwayland'
+          else if (open.length) webviewProblem = ''
+        }
         state.history = await readHistory()
         await publish()
       } catch (error) {

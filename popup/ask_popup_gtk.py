@@ -494,9 +494,11 @@ class Popup:
             except RuntimeError as exc:
                 # Losing the idle check later only turns off closing for being away; the question stays open.
                 print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
-                self.idle.close()
-                self.idle = None
-                self.away_sec = 0
+                idle, self.idle, self.away_sec = self.idle, None, 0
+                try:
+                    idle.close()
+                except Exception:
+                    pass
                 self.drop_away_note()
         return True
 
@@ -723,8 +725,11 @@ class Popup:
 
     def drop_away_note(self):
         """The page says it closes after a while with no input; without the away check it doesn't."""
-        self.web.run_javascript("SPEC.away_sec = 0; if (!SPEC.test) document.getElementById('note').textContent = '';",
-                                None, None, None)
+        try:
+            self.web.run_javascript("SPEC.away_sec = 0; if (!SPEC.test) document.getElementById('note').textContent = '';",
+                                    None, None, None)
+        except Exception as exc:  # Only a stale line on the page; the popup keeps working.
+            print("Ask Me GTK: away note: " + str(exc), file=sys.stderr)
 
     def on_message(self, manager, javascript_result):
         try:

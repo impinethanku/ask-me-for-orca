@@ -91,6 +91,9 @@ class GTKHelpers:
             command += ["--config-file", cls.rc.name]
         cls.wm = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(.6)
+        if cls.wm.poll() is not None:
+            # openbox quits at once when another window manager holds this display, even one without the EWMH check.
+            raise RuntimeError("openbox could not start: another window manager is running on this display")
         RESULTS.mkdir(parents=True, exist_ok=True)
 
     @classmethod
