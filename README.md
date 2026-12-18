@@ -66,6 +66,8 @@ Popups for Claude's replies don't follow these two times. They stay for 25 minut
 
 All three times can be changed, and 0 turns off the first two.
 
+On Linux under Wayland (through XWayland), Ask Me can't tell when you're away, so these two times don't apply and the popup doesn't show the closing note.
+
 ## You're too busy to answer
 
 | | What happens to the popup | What happens to the question |
@@ -94,7 +96,7 @@ You need:
 - Orca 1.4.248 or newer
 - Windows: PowerShell 5.1 and Python 3.10 or newer
 - macOS: Python 3.9 or newer. The `python3` that comes with Apple's Command Line Tools is enough.
-- Linux: an X11 desktop, Python 3.9 or newer, GTK 3 with WebKitGTK (`python3-gi`, `gir1.2-webkit2-4.1`), and `xdotool` and `xprop`
+- Linux: an X11 desktop, or Wayland with XWayland, Python 3.9 or newer, GTK 3 with WebKitGTK (`python3-gi`, `gir1.2-webkit2-4.1`), and `xdotool` and `xprop`. Without XWayland no popup opens: you answer in the chat, and Ask Me says why once each time the plugin starts.
 - For Claude Code: a version that supports `args` and `asyncRewake` in [hooks](https://code.claude.com/docs/en/hooks)
 - To answer OpenCode in the popup: OpenCode 2.5 or newer
 

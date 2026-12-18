@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -362,7 +363,7 @@ def copy_of_popup(directory):
     """A private copy of this folder's code, so a test can give it its own records."""
     target = Path(directory, "app")
     shutil.copytree(ask_config.HERE, target, ignore=shutil.ignore_patterns(
-        "__pycache__", "wv2", "*.woff2", "ask-popup.local.json", "live", "alive", "disabled", "ask_popup.off"))
+        "__pycache__", "wv2", "*.woff2", "ask-popup.local.json", "live", "history", "alive", "disabled", "ask_popup.off"))
     return target
 
 
@@ -688,12 +689,61 @@ class SkipFolderTests(unittest.TestCase):
         for cwd, entries, skipped in cases:
             self.assertEqual(ask_popup.skipped_folder(cwd, entries), skipped, (cwd, entries))
 
+class NoXWaylandNoticeTests(unittest.TestCase):
+    """Without XWayland the hook tells once after each plugin start, per installed copy."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="ask_noxw_")
+        self.addCleanup(self.tmp.cleanup)
+        for name, value in (("no_x11", True), ("config", {"LANGUAGE": "en"})):
+            patcher = patch.object(ask_popup, name, value, create=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def copy(self, name):
+        return patch.object(ask_config, "LIVE", Path(self.tmp.name, name, "live"))
+
+    def test_once_until_the_plugin_starts_again(self):
+        with self.copy("a"):
+            self.assertIn("XWayland", ask_popup.no_x11_notice())
+            self.assertEqual(ask_popup.no_x11_notice(), "")
+            (ask_config.LIVE / ask_popup.NO_X11_MARK).unlink()  # What the plugin does when it starts.
+            self.assertIn("XWayland", ask_popup.no_x11_notice())
+            self.assertIn("XWayland", ask_popup.no_x11_notice(once=False))
+
+    def test_questions_at_the_same_moment_tell_once(self):
+        start, told = threading.Barrier(12), []
+        def ask():
+            start.wait()
+            told.append(ask_popup.no_x11_notice())
+        with self.copy("a"):
+            threads = [threading.Thread(target=ask) for _ in range(12)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(sum(bool(text) for text in told), 1)
+
+    def test_each_installed_copy_tells_its_own_first_time(self):
+        for name in ("a", "b"):
+            with self.copy(name):
+                self.assertIn("XWayland", ask_popup.no_x11_notice(), name)
+
+
 class PopupPageTests(unittest.TestCase):
     def test_the_page_knows_when_the_popup_closes(self):
         config = ask_config.default_values() | {"AWAY_SEC": 90}
         questions = {"mode": "questions", "questions": [{"question": "Q?", "options": [{"label": "A"}]}]}
-        self.assertIn('"away_sec": 90', ask_popup.ui_page(ask_popup.popup_spec(config, questions, "a", "#fff")))
-        self.assertIn('"away_sec": 0', ask_popup.ui_page(ask_popup.popup_spec(config, questions, "a", "#fff", away=False)))
+        with patch.object(ask_popup, "away_supported", return_value=True):
+            self.assertIn('"away_sec": 90', ask_popup.ui_page(ask_popup.popup_spec(config, questions, "a", "#fff")))
+            self.assertIn('"away_sec": 0', ask_popup.ui_page(ask_popup.popup_spec(config, questions, "a", "#fff", away=False)))
+        # Where the popup can't tell you're away (XWayland), it neither closes for it nor says it will.
+        with patch.object(ask_popup, "away_supported", return_value=False):
+            self.assertIn('"away_sec": 0', ask_popup.ui_page(ask_popup.popup_spec(config, questions, "a", "#fff")))
+
+    def test_away_is_always_supported_off_linux(self):
+        for platform in ("win32", "darwin"):
+            with patch.object(ask_popup.sys, "platform", platform):
+                self.assertTrue(ask_popup.away_supported())
 
     def test_both_languages_have_the_same_labels(self):
         self.assertEqual(ask_config.LABELS["en"].keys(), ask_config.LABELS["ko"].keys())

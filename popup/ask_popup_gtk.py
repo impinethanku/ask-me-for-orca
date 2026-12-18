@@ -17,6 +17,7 @@ from urllib.parse import unquote, urlparse
 
 
 EXIT_UNAVAILABLE = 3
+NEEDS_XWAYLAND = "needs XWayland: Ask Me shows its window through X11 on Linux"
 BRIDGE = """(function () {
   var listeners = [];
   window.chrome = window.chrome || {};
@@ -43,10 +44,10 @@ def unavailable(reason):
 def load_gtk():
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         raise RuntimeError("DISPLAY and WAYLAND_DISPLAY are missing")
-    if os.environ.get("DISPLAY"):
-        os.environ["GDK_BACKEND"] = "x11"
-    elif os.environ.get("WAYLAND_DISPLAY"):
-        os.environ["GDK_BACKEND"] = "wayland"
+    if not os.environ.get("DISPLAY"):
+        # WebKit draws an empty window under a bare Wayland session (seen on WSLg), so X11 is required.
+        raise RuntimeError(NEEDS_XWAYLAND)
+    os.environ["GDK_BACKEND"] = "x11"
     try:
         import gi
         gi.require_version("Gtk", "3.0")
@@ -300,7 +301,13 @@ class Popup:
         self.closed = False
         self.folded = False
         self.away_sec = float(spec.get("away_sec") or 0)
-        self.idle = X11Idle() if self.away_sec > 0 else None
+        self.idle = None
+        if self.away_sec > 0:
+            try:
+                self.idle = X11Idle()
+            except RuntimeError as exc:
+                # XWayland has no XScreenSaver extension; the popup still opens, it just never closes for being away.
+                print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
         test = spec.get("_test") or {}
         self.scale = max(1, float(test.get("scale") or 1))
         self.width = int((640 if spec.get("mode") == "settings" else 600) * self.scale)

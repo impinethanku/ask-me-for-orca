@@ -320,6 +320,7 @@ class PosixTests(unittest.TestCase):
              patch.object(lifecycle, "inactive", return_value=False), \
              patch.object(ask_popup, "idle_sec", return_value=0), \
              patch.object(ask_popup, "front_exe", return_value=""), \
+             patch.object(ask_popup, "away_supported", return_value=True), \
              patch.object(ask_popup.sys, "platform", "linux"), \
              patch.object(ask_popup.subprocess, "Popen", side_effect=start), \
              patch.object(sys, "argv", ["ask_popup.py", "ask"]), \

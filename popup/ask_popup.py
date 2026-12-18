@@ -26,6 +26,34 @@ UI_WV = os.path.join(HERE, "ask_popup_wv.ps1")
 LOG = os.path.join(tempfile.gettempdir(), "claude_ask_popup.log")
 NO_WINDOW = 0x08000000
 LOG_MAX = 256 * 1024  # One older file is kept beside it.
+NO_X11_MARK = ".no_xwayland_notice"  # In ask_config.LIVE, so each installed copy has its own. worker/main.mjs removes it.
+NO_X11_TEXT = {
+    "en": "Ask Me can't show its popup here. On Linux it needs X11, and this Wayland session has no XWayland. "
+          "Install XWayland (the xwayland package) and sign in again, or answer in the chat. "
+          "To stop this message, turn off the Ask Me plugin in Orca.",
+    "ko": "Ask Me 팝업을 띄울 수 없습니다. 리눅스에서는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. "
+          "XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 채팅에서 답하세요. "
+          "이 안내를 그만 보려면 Orca에서 Ask Me 플러그인을 끄세요.",
+}
+no_x11 = False  # Set when the Linux window refused to open for lack of XWayland.
+
+
+def no_x11_notice(once=True):
+    """The line telling the user why no popup appeared: once after each start of the Orca plugin, which removes
+    the mark (worker/main.mjs), unless asked for directly."""
+    if not no_x11:
+        return ""
+    if once:
+        # Only the call that creates the mark tells, so questions asked at the same moment don't both tell.
+        try:
+            ask_config.LIVE.mkdir(parents=True, exist_ok=True)
+            os.close(os.open(ask_config.LIVE / NO_X11_MARK, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            return ""
+        except OSError:
+            pass
+    cfg = globals().get("config")
+    return NO_X11_TEXT.get(cfg.get("LANGUAGE") if isinstance(cfg, dict) else "en", NO_X11_TEXT["en"])
 
 
 def board_resend():
@@ -427,6 +455,7 @@ def ui_spec(spec):
 
 
 def run_ui(spec, session=None, live_id=None):
+    global no_x11
     deadline = time.monotonic() + spec["wait_sec"] + 60
     with ExitStack() as cleanup, tempfile.TemporaryDirectory(prefix="claude_ask_") as directory:
         if live_id:
@@ -521,8 +550,10 @@ def run_ui(spec, session=None, live_id=None):
                             process.kill()  # Uses the original process handle, never a recorded PID.
                             process.wait()
                 errors.seek(0)
-                log(f"{mode} ui {Path(ui).name} exit={process.returncode} out={op.exists()} "
-                    f"err={errors.read(300).decode('utf-8', 'replace')!r}")
+                err = errors.read().decode('utf-8', 'replace')
+                log(f"{mode} ui {Path(ui).name} exit={process.returncode} out={op.exists()} err={err[:300]!r}")
+                if process.returncode == 3 and "needs XWayland" in err:
+                    no_x11 = True
             if op.exists():
                 got = json.loads(op.read_text(encoding="utf-8-sig"))
                 if protected or live_id and live.path(live_id, "hold").exists():
@@ -589,6 +620,19 @@ def save_late_answer(spec, got):
         return ""
 
 
+def away_supported():
+    """Whether the popup can tell you're away. XWayland on Linux has no XScreenSaver extension, so there it can't,
+    and the popup neither closes for it nor says it will."""
+    if sys.platform != "linux":
+        return True
+    try:
+        from ask_popup_gtk import X11Idle
+        X11Idle().close()
+        return True
+    except (ImportError, RuntimeError, OSError):
+        return False
+
+
 def popup_spec(cfg, spec, who, color, away=True):
     """Everything the popup window needs besides the question itself."""
     labels = ask_config.LABELS[cfg["LANGUAGE"]]
@@ -598,7 +642,7 @@ def popup_spec(cfg, spec, who, color, away=True):
     return {
         "title": f"{who} · {labels['question']}", "who": who, "color": color,
         "labels": labels, "language": cfg["LANGUAGE"], "wait_sec": cfg["WAIT_SEC"],
-        "away_sec": cfg["AWAY_SEC"] if away else 0, "focus_app": focus,
+        "away_sec": cfg["AWAY_SEC"] if away and cfg["AWAY_SEC"] and away_supported() else 0, "focus_app": focus,
         "attach_dir": str(ask_config.attach_path(cfg["ATTACH_DIR"])), **spec,
     }
 
@@ -666,6 +710,8 @@ def test_popup(raw, language):
                     {"label": text["test_b"], "description": text["test_b_desc"]}]}]},
         "Ask Me", "#ffd23f", away=False)
     got = run_ui(spec) or {}
+    if no_x11:
+        return no_x11_notice(once=False)
     if got.get("skip"):
         return text["test_skip"].format(app=spec["focus_app"]) if spec["focus_app"] else text["test_skip_none"]
     if got.get("answers"):
@@ -825,6 +871,8 @@ def handle(session_id):
                     "permissionDecisionReason": "The user answered in Ask Me.",
                     "updatedInput": {**ti, "answers": answers},
                 }}, ensure_ascii=False))
+            elif no_x11_notice():
+                sys.stdout.write(json.dumps({"systemMessage": no_x11_notice(once=False)}, ensure_ascii=False))
             return 0
 
         if mode == "ask":
@@ -849,6 +897,8 @@ def handle(session_id):
         got = show({"mode": "text", "text": shown}, session, away=False) or {}
         answer = got.get("answer")
         if not answer:
+            if no_x11_notice():
+                sys.stdout.write(json.dumps({"systemMessage": no_x11_notice(once=False)}, ensure_ascii=False))
             return 0
         channel = "보드" if got.get("_board") else "팝업"
         quote = "\n".join("> " + line for line in str(answer).splitlines())

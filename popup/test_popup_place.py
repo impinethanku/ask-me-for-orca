@@ -1,6 +1,7 @@
 """Placement and live-slot regression tests. No popup is shown."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +19,14 @@ def ps(script):
     return subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                            f". '{PLACE}'\n{script}"], capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=35)
+
+def setUpModule():
+    """The WebView2 files are no longer in the repository: Orca's plugin downloads them into its app copy.
+    Borrow that copy's files so the real window can open here."""
+    here = Path(ask_popup.HERE, "wv2")
+    installed = Path(os.environ.get("ASK_POPUP_HOME") or Path.home() / ".ask-popup-orca", "app", "wv2")
+    if not (here / "WebView2Loader.dll").is_file() and installed.is_dir():
+        shutil.copytree(installed, here, dirs_exist_ok=True)
 
 
 @unittest.skipUnless(os.name == "nt", "Windows PowerShell placement")
