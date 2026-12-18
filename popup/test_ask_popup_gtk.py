@@ -134,7 +134,9 @@ class GTKHelpers:
                "place": str(self.root / ("popup" + str(self.counter) + ".place"))}
         raw.update(extra)
         ready_file = self.root / ("ready" + str(self.counter))
-        raw["_test"] = {**(raw.get("_test") or {}), "ready_file": str(ready_file), "wait": 80}
+        self.draft_file = self.root / ("draft" + str(self.counter) + ".txt")
+        raw["_test"] = {**(raw.get("_test") or {}), "ready_file": str(ready_file), "wait": 80,
+                        "draft_file": str(self.draft_file)}
         spec = ask_popup.ui_spec(raw)
         spec_path = self.root / ("spec" + str(self.counter) + ".json")
         output = self.root / ("out" + str(self.counter) + ".json")
@@ -194,21 +196,47 @@ class GTKHelpers:
 
     def type(self, value):
         # Right after a click the answer box may not have the keyboard yet (seen on a cold CI runner:
-        # the first letters were lost). Type one letter until the page reports a draft, then erase it.
-        marker = self.root / "typing"
-        if not marker.exists():
-            for _ in range(10):
-                run("xdotool", "type", "--clearmodifiers", "--", "x")
-                if await_file(marker, 1):
-                    break
-            else:
-                self.fail("The answer box never took keyboard input")
-            run("xdotool", "key", "--clearmodifiers", "BackSpace")
-            until = time.monotonic() + 3
-            while marker.exists() and time.monotonic() < until:
+        # the first letters were lost). Probe with one letter, read the draft text the page reports,
+        # erase every probe letter that arrived (late ones included), then type and check the value.
+        def text():
+            try:
+                return self.draft_file.read_text(encoding="utf-8")
+            except OSError:
+                return ""
+
+        def wait_for(check, timeout):
+            until = time.monotonic() + timeout
+            while time.monotonic() < until:
+                if check():
+                    return True
                 time.sleep(.06)
-            self.assertFalse(marker.exists(), "The focus check letter was not erased")
+            return check()
+
+        base = text().count("x")
+        for _ in range(10):
+            run("xdotool", "type", "--clearmodifiers", "--", "x")
+            if wait_for(lambda: text().count("x") > base, 1):
+                break
+        else:
+            self.fail("The answer box never took keyboard input")
+        settled_since = None
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            extra = text().count("x") - base
+            if extra > 0:
+                for _ in range(extra):
+                    run("xdotool", "key", "--clearmodifiers", "BackSpace")
+                settled_since = None
+            elif settled_since is None:
+                settled_since = time.monotonic()
+            elif time.monotonic() - settled_since >= .6:
+                break
+            time.sleep(.15)
+        self.assertEqual(text().count("x"), base, "Focus check letters were left in the answer")
+        before = text()
         run("xdotool", "type", "--clearmodifiers", "--delay", "20", "--", value)
+        self.assertTrue(wait_for(lambda: value in text() and len(text()) >= len(before) + len(value), 4),
+                        "Typed text did not arrive whole: %r" % (text(),))
 
     def key(self, name):
         run("xdotool", "key", "--clearmodifiers", name)

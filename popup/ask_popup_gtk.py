@@ -738,6 +738,9 @@ class Popup:
                               "fields": msg.get("fields") or []}
                 if "images" in msg:
                     self.draft_images = msg["images"] or []
+                draft_file = (self.spec.get("_test") or {}).get("draft_file")
+                if draft_file:
+                    Path(draft_file).write_text(self.draft["text"], encoding="utf-8")
                 typing = self.spec.get("typing")
                 if typing:
                     if self.draft["has"]:
