@@ -31,7 +31,8 @@ function log(text) {
     const path = join(TEMP, 'claude_ask_popup.log')
     if (!exists(path)) files.createFileAtPathContentsAttributes(path, $(), $())
     const file = $.NSFileHandle.fileHandleForWritingAtPath(path), d = new Date()
-    file.seekToEndOfFile
+    // log() in ask_popup.py moves the file to .1 at 256 KB; this window only appends, so it stops at twice that.
+    if (file.seekToEndOfFile > 512 * 1024) { file.closeFile; return }
     file.writeData($(`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} mac ${text}\n`).dataUsingEncoding(4))
     file.closeFile
   } catch (e) {}

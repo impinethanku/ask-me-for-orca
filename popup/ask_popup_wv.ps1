@@ -2,8 +2,8 @@
 # ask_popup.py가 부르는 창(WebView2판). 창 전체가 spec.page(HTML 한 장)이고, 이 스크립트는 테두리 없는 창과 답 전달만 맡는다.
 # WebView2를 못 띄우면 exit 3 → ask_popup.py가 예전 창(ask_popup_ui.ps1)으로 다시 띄운다.
 
-$LOG = Join-Path $env:TEMP "claude_ask_popup.log"
-function Log($m) { try { Add-Content -ErrorAction Stop -Path $LOG -Encoding UTF8 -Value ("{0:HH:mm:ss} wv  {1}" -f (Get-Date), $m) } catch {} }
+. (Join-Path $PSScriptRoot 'ask_popup_log.ps1')
+function Log($m) { Write-PopupLog "wv " $m }
 
 $WVDIR = Join-Path $PSScriptRoot "wv2"
 try {

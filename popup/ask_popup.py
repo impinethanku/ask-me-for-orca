@@ -2,7 +2,7 @@
 
 import ctypes
 import ctypes.util
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import ntpath
 import os
@@ -155,14 +155,55 @@ def board_answer():
     return got
 
 
+@contextmanager
+def log_lock():
+    """One lock for every log writer: this hook, the Windows popups (ask_popup_log.ps1) and other hooks.
+    Yields False when the lock can't be had in 2 s; the line is then dropped rather than risk a race."""
+    if sys.platform == "win32":
+        k = ctypes.windll.kernel32
+        k.CreateMutexW.restype = ctypes.c_void_p
+        handle = k.CreateMutexW(None, False, "Local\\AskMePopupLog_v1")
+        if not handle:
+            yield False
+            return
+        try:
+            got = k.WaitForSingleObject(ctypes.c_void_p(handle), 2000) in (0, 0x80)  # Signaled or abandoned.
+            try:
+                yield got
+            finally:
+                if got:
+                    k.ReleaseMutex(ctypes.c_void_p(handle))
+        finally:
+            k.CloseHandle(ctypes.c_void_p(handle))
+        return
+    import fcntl
+    with open(LOG + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield True
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def log(m):
+    line = (time.strftime("%H:%M:%S") + " hook " + m + "\n").encode("utf-8")
     try:
-        if os.path.getsize(LOG) > LOG_MAX:
-            os.replace(LOG, LOG + ".1")
+        with log_lock() as locked:
+            if not locked:
+                return
+            try:
+                size = os.path.getsize(LOG)
+            except OSError:
+                size = 0  # No log yet.
+            if size and size + len(line) > LOG_MAX:
+                try:
+                    os.replace(LOG, LOG + ".1")
+                except OSError:
+                    return  # Can't make room: drop the line so the two files never pass twice the limit.
+            with open(LOG, "ab") as f:
+                f.write(line.replace(b"\n", os.linesep.encode()))
     except OSError:
-        pass  # No log yet, or the popup window has it open.
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(time.strftime("%H:%M:%S") + " hook " + m + "\n")
+        pass
 
 
 def idle_sec():
