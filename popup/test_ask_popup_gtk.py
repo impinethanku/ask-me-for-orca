@@ -212,19 +212,19 @@ class GTKHelpers:
                 time.sleep(.06)
             return check()
 
-        base = text()
+        # Every caller types into an empty answer box, so the result must be exactly the value.
+        self.assertEqual(text(), "", "type() expects an empty answer box")
         for _ in range(10):
             run("xdotool", "type", "--clearmodifiers", "--", "x")
-            if wait_for(lambda: len(text()) > len(base), 1):
+            if wait_for(lambda: text() != "", 1):
                 break
         else:
             self.fail("The answer box never took keyboard input")
         settled_since = None
         until = time.monotonic() + 5
         while time.monotonic() < until:
-            extra = len(text()) - len(base)
-            if extra > 0:
-                for _ in range(extra):
+            if text():
+                for _ in range(len(text())):
                     run("xdotool", "key", "--clearmodifiers", "BackSpace")
                 settled_since = None
             elif settled_since is None:
@@ -232,10 +232,10 @@ class GTKHelpers:
             elif time.monotonic() - settled_since >= .6:
                 break
             time.sleep(.15)
-        self.assertEqual(text(), base, "The focus check did not leave the answer as it was")
+        self.assertEqual(text(), "", "The focus check letters were not all erased")
         run("xdotool", "type", "--clearmodifiers", "--delay", "20", "--", value)
-        arrived = lambda: len(text()) == len(base) + len(value) and value in text() and text().replace(value, "", 1) == base
-        self.assertTrue(wait_for(arrived, 4), "Typed text did not arrive whole: %r" % (text(),))
+        # A late probe letter or a lost one makes this fail instead of passing with the wrong answer.
+        self.assertTrue(wait_for(lambda: text() == value, 4), "Typed text is not exactly %r: %r" % (value, text()))
 
     def key(self, name):
         run("xdotool", "key", "--clearmodifiers", name)
