@@ -7,6 +7,7 @@ A test may be skipped only when scripts/allowed_skips.json lists its exact ID fo
 A test missing from scripts/expected_tests.json, or listed there but not run, fails the check.
 """
 import argparse
+import faulthandler
 import hashlib
 import json
 from pathlib import Path
@@ -140,7 +141,7 @@ def run_tests(verbosity):
     return discovered, result.outcome, list(loader.errors)
 
 
-def judge(osname, tests, problems, expected, allowed):
+def judge(osname, tests, problems, expected, allowed, ci=False):
     for tid in expected:
         if tid not in tests:
             problems.append("expected but not run: " + tid)
@@ -149,7 +150,7 @@ def judge(osname, tests, problems, expected, allowed):
             problems.append("not in expected_tests.json: " + tid)
         if result["status"] in ("fail", "error"):
             problems.append("%s %s" % (result["status"], tid))
-        elif result["status"] == "skipped" and osname not in allowed.get(tid, {}):
+        elif result["status"] == "skipped" and not (osname in allowed.get(tid, {}) or ci and osname + "-ci" in allowed.get(tid, {})):
             problems.append("skipped without permission on %s: %s (%s)" % (osname, tid, result["detail"]))
     ran = sum(1 for r in tests.values() if r["status"] != "skipped")
     if ran == 0:
@@ -164,6 +165,9 @@ def main():
     parser.add_argument("--run-id", default="")
     parser.add_argument("--update-expected", action="store_true")
     parser.add_argument("-q", "--quiet", action="store_true")
+    parser.add_argument("--ci", action="store_true",
+                        help="also allow skips listed under <os>-ci (window tests GitHub runners can't show)")
+    parser.add_argument("--hang-after", type=int, default=0, help="print every thread's stack and exit after N seconds")
     args = parser.parse_args()
     osname = args.osname or this_os()
     if osname != this_os():
@@ -172,6 +176,8 @@ def main():
     source_hash = manifest_hash(ROOT)
     expected = json.loads(EXPECTED.read_text(encoding="utf-8")) if EXPECTED.exists() else []
     allowed = json.loads(ALLOWED.read_text(encoding="utf-8")) if ALLOWED.exists() else {}
+    if args.hang_after:
+        faulthandler.dump_traceback_later(args.hang_after, exit=True)
     started = time.time()
     discovered, outcome, load_errors = run_tests(1 if args.quiet else 2)
 
@@ -195,7 +201,7 @@ def main():
 
     tests, problems = expand(outcome, expected)
     problems += ["load error: " + e[-300:] for e in load_errors]
-    ran = judge(osname, tests, problems, expected, allowed)
+    ran = judge(osname, tests, problems, expected, allowed, args.ci)
     skipped = sum(1 for r in tests.values() if r["status"] == "skipped")
     report = {
         "run_id": args.run_id, "os": osname, "status": "fail" if problems else "pass",

@@ -16,14 +16,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python scripts/check_ran.py --os windows
+      # GitHub runners can't show the popup windows; those tests run before each push on real Windows and macOS.
+      - run: python scripts/check_ran.py --os windows --ci --hang-after 780
+        env:
+          ASK_POPUP_HEADLESS: "1"
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libxss1 xvfb openbox x11-utils xdotool xclip scrot procps
-      - run: xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/python3 scripts/check_ran.py --os linux
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libxss1 xvfb openbox x11-utils x11-apps xdotool xclip scrot procps fonts-noto-cjk
+      - run: xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/python3 scripts/check_ran.py --os linux --hang-after 780
         env:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: "1"
@@ -33,4 +36,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: /usr/bin/python3 scripts/check_ran.py --os mac
+      - run: /usr/bin/python3 scripts/check_ran.py --os mac --ci --hang-after 780
+        env:
+          ASK_POPUP_HEADLESS: "1"

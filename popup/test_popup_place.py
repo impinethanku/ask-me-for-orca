@@ -124,6 +124,7 @@ class PopupPlaceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.split(), ["first=1,140", "grown=1,100"])
 
+    @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
     def test_fallback_window_does_not_cover_another_question(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             Path(tmp, "taken.place").write_text(json.dumps({"Top": 400, "Bottom": 1000, "Pid": os.getpid(), "Test": True}), encoding="utf-8")
@@ -179,6 +180,7 @@ class PopupPlaceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.split(), ["full", "icon=190", "folded=True"])
 
+    @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
     def test_unfolded_popup_stays_open_after_size_message(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             taken = Path(tmp, "taken.place")
@@ -236,6 +238,7 @@ class PopupPlaceTests(unittest.TestCase):
                 end_webviews(tmp)
                 time.sleep(0.5)  # WebView2 children release the temporary profile after the host exits.
 
+    @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
     def test_fallback_test_window_records_its_offscreen_slot(self):
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp, "window.place")
