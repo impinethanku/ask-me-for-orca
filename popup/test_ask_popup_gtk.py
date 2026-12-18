@@ -193,6 +193,21 @@ class GTKHelpers:
         time.sleep(.2)
 
     def type(self, value):
+        # Right after a click the answer box may not have the keyboard yet (seen on a cold CI runner:
+        # the first letters were lost). Type one letter until the page reports a draft, then erase it.
+        marker = self.root / "typing"
+        if not marker.exists():
+            for _ in range(10):
+                run("xdotool", "type", "--clearmodifiers", "--", "x")
+                if await_file(marker, 1):
+                    break
+            else:
+                self.fail("The answer box never took keyboard input")
+            run("xdotool", "key", "--clearmodifiers", "BackSpace")
+            until = time.monotonic() + 3
+            while marker.exists() and time.monotonic() < until:
+                time.sleep(.06)
+            self.assertFalse(marker.exists(), "The focus check letter was not erased")
         run("xdotool", "type", "--clearmodifiers", "--delay", "20", "--", value)
 
     def key(self, name):
