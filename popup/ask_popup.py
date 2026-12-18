@@ -530,6 +530,10 @@ def run_ui(spec, session=None, live_id=None):
             uspec["fold"] = str(live.path(live_id, "min"))
             uspec["unfold"] = str(live.path(live_id, "open"))
             uspec["place"] = str(live.path(live_id, "place"))
+        if sys.platform == "linux":
+            # The GTK window removes this once its page shows: then there is a screen after all, and the panel's
+            # "no screen" warning (worker/main.mjs) goes away.
+            uspec["no_screen_mark"] = str(ask_config.LIVE / NO_X11_MARK)
         sp.write_text(json.dumps(uspec, ensure_ascii=False), encoding="utf-8")
         uis = [UI]
         if os.name != "nt":
@@ -724,12 +728,6 @@ def show(spec, session, away=True):
     got = None
     try:
         got = run_ui(spec, session, live_id=sid)
-        if got is not None and sys.platform == "linux" and not no_x11:
-            # The popup opened, so there is a screen: the panel's "no screen" warning (worker/main.mjs) goes by this mark.
-            try:
-                (ask_config.LIVE / NO_X11_MARK).unlink(missing_ok=True)
-            except OSError:
-                pass
         if got and not got.get("_board") and (got.pop("_late", False) or session.cancelled() or live.path(sid, "hold").exists()):
             saved = save_late_answer(spec, got)
             if saved:

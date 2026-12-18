@@ -745,6 +745,12 @@ class Popup:
             msg = json.loads(raw)
             action = msg.get("type")
             if action == "size":
+                mark = self.spec.get("no_screen_mark")
+                if mark and not self.ready:
+                    try:
+                        Path(mark).unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 if getattr(self, "clear_away_note", False):
                     self.clear_away_note = False
                     self.drop_away_note()
