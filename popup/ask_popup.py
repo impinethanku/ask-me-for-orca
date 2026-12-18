@@ -653,11 +653,14 @@ def show(spec, session, away=True):
         log(f"{mode} skipped after inactivity")
         board_put(spec, False)
         return None
-    if front_exe() in {name.casefold() for name in config["SKIP_FRONT"]}:
+    front = front_exe()
+    if front in {name.casefold() for name in config["SKIP_FRONT"]}:
         log(f"{mode} skipped in configured foreground app")
         board_put(spec, False)
         return None
-    chat = data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
+    if config["SKIP_FRONT"]:
+        log(f"{mode} showing, foreground app: {front or 'unknown'}")
+    chat =data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
     terminal = data.get("terminal") or ""
     spec = popup_spec(config, spec, data.get("who") or project_name(), asker_color(), away)
     board_put(spec, not spec.get("view"))

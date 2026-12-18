@@ -149,8 +149,21 @@ class GTKHelpers:
         self.processes.append(proc)
         window = self.find_window(title, proc)
         self.assertTrue(await_file(ready_file, 12), "WebKit page not ready")
-        time.sleep(.25)
+        self.await_settled(window)
         return proc, window, output
+
+    def await_settled(self, window, timeout=4):
+        # The page can still resize the window after "ready" (late fonts on a cold start),
+        # so clicks measured from the first size could miss the answer box.
+        last, still_since = None, time.monotonic()
+        until = time.monotonic() + timeout
+        while time.monotonic() < until:
+            now = self.geometry(window)
+            if now != last:
+                last, still_since = now, time.monotonic()
+            elif time.monotonic() - still_since >= .5:
+                return
+            time.sleep(.1)
 
     def find_window(self, title, proc):
         until = time.monotonic() + 12
