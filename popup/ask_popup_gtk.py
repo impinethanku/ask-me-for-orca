@@ -308,6 +308,8 @@ class Popup:
             except RuntimeError as exc:
                 # XWayland has no XScreenSaver extension; the popup still opens, it just never closes for being away.
                 print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
+                self.away_sec = 0
+                self.clear_away_note = True  # The page loads later; see on_message "size".
         test = spec.get("_test") or {}
         self.scale = max(1, float(test.get("scale") or 1))
         self.width = int((640 if spec.get("mode") == "settings" else 600) * self.scale)
@@ -494,6 +496,8 @@ class Popup:
                 print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
                 self.idle.close()
                 self.idle = None
+                self.away_sec = 0
+                self.drop_away_note()
         return True
 
     def check_board(self):
@@ -717,12 +721,20 @@ class Popup:
         screen, px, py = pointer.get_position()
         self.window.begin_move_drag(1, int(px), int(py), self.Gdk.CURRENT_TIME)
 
+    def drop_away_note(self):
+        """The page says it closes after a while with no input; without the away check it doesn't."""
+        self.web.run_javascript("SPEC.away_sec = 0; if (!SPEC.test) document.getElementById('note').textContent = '';",
+                                None, None, None)
+
     def on_message(self, manager, javascript_result):
         try:
             raw = javascript_result.get_js_value().to_string()
             msg = json.loads(raw)
             action = msg.get("type")
             if action == "size":
+                if getattr(self, "clear_away_note", False):
+                    self.clear_away_note = False
+                    self.drop_away_note()
                 self.ready = True
                 if not self.folded:
                     self.place(int(float(msg["h"]) * self.scale))

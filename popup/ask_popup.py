@@ -178,16 +178,30 @@ def log_lock():
         return
     import fcntl
     with open(LOG + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        until = time.monotonic() + 2  # Same limit as the Windows mutex: never hold up a popup for a log line.
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > until:
+                    yield False
+                    return
+                time.sleep(.02)
         try:
             yield True
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+LOG_LINE_MAX = 4096  # Bytes; a longer message (an error text from a command, say) is cut.
+
+
 def log(m):
-    line = (time.strftime("%H:%M:%S") + " hook " + m + "\n").encode("utf-8")
     try:
+        text = (time.strftime("%H:%M:%S") + " hook " + str(m)).replace("\r", " ").replace("\n", " ")
+        line = text.encode("utf-8", "replace")[:LOG_LINE_MAX].decode("utf-8", "ignore").encode("utf-8")
+        line += os.linesep.encode()
         with log_lock() as locked:
             if not locked:
                 return
@@ -201,7 +215,7 @@ def log(m):
                 except OSError:
                     return  # Can't make room: drop the line so the two files never pass twice the limit.
             with open(LOG, "ab") as f:
-                f.write(line.replace(b"\n", os.linesep.encode()))
+                f.write(line)
     except Exception:
         pass  # A log line must never stop the hook or the popup.
 

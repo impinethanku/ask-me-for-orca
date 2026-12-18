@@ -282,6 +282,8 @@ export default async function activate(orca) {
     (reading ??= (async () => {
       try {
         open = await readOpen()
+        // An open popup means the hook found a screen after all (lifecycle.py use_screen), so the warning is wrong now.
+        if (webviewProblem === 'xwayland' && open.length) webviewProblem = ''
         state.history = await readHistory()
         await publish()
       } catch (error) {

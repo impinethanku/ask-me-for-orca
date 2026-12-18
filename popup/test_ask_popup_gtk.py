@@ -81,8 +81,8 @@ class GTKHelpers:
         check = run("xdpyinfo", timeout=5).stdout
         if "X.Org" not in check and "Xvfb" not in check:
             raise RuntimeError("This test requires an Xvfb display")
-        if run("pgrep", "-x", "openbox", check=False, timeout=5).returncode == 0:
-            raise RuntimeError("Another openbox is already running on this display")
+        if "window id #" in run("xprop", "-root", "_NET_SUPPORTING_WM_CHECK", check=False, timeout=5).stdout:
+            raise RuntimeError("Another window manager is already running on this display")
         command = ["openbox", "--sm-disable"]
         if cls.RC:
             cls.rc = tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False)

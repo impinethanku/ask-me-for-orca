@@ -4,7 +4,9 @@
 $LOG = Join-Path $env:TEMP "claude_ask_popup.log"
 $LOG_MAX = 256 * 1024
 function Write-PopupLog([string]$Tag, [string]$Message) {
-  $line = "{0:HH:mm:ss} {1} {2}`r`n" -f (Get-Date), $Tag, $Message
+  $text = ("{0:HH:mm:ss} {1} {2}" -f (Get-Date), $Tag, $Message) -replace "[`r`n]", ' '
+  if ($text.Length -gt 4000) { $text = $text.Substring(0, 4000) }  # Like LOG_LINE_MAX in ask_popup.py.
+  $line = $text + "`r`n"
   $mutex = $null
   $locked = $false
   try {
