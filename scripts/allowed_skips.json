@@ -314,5 +314,9 @@
   "linux": "Windows hook sessions",
   "mac": "Windows hook sessions",
   "windows-ci": "GitHub runner has no visible desktop for the popup window (Windows GUI)"
+ },
+ "test_ask_popup.NoXWaylandNoticeTests.test_run_ui_tells_again_when_the_window_cannot_reach_xwayland_any_more": {
+  "windows": "the Linux window path of run_ui",
+  "mac": "the Linux window path of run_ui"
  }
 }

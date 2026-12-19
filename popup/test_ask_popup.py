@@ -706,7 +706,7 @@ class NoXWaylandNoticeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="ask_noxw_")
         self.addCleanup(self.tmp.cleanup)
-        for name, value in (("no_x11", "xwayland"), ("config", {"LANGUAGE": "en"})):
+        for name, value in (("no_x11", "xwayland"), ("x11_lost", False), ("config", {"LANGUAGE": "en"})):
             patcher = patch.object(ask_popup, name, value, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -752,6 +752,38 @@ class NoXWaylandNoticeTests(unittest.TestCase):
             ask_popup.note_screen("ok")
             self.assertTrue((ask_config.LIVE / ask_popup.NO_X11_MARK).exists())
 
+    def test_told_again_when_xwayland_goes_away_after_popups_showed(self):
+        with self.copy("a"):
+            ask_popup.screen_after("xwayland")  # Missing from the start: install it.
+            self.assertIn("Install XWayland", ask_popup.no_x11_notice())
+            ask_popup.note_screen("ok")  # XWayland came back and a popup's page showed (ask_popup_gtk.py writes this).
+            ask_popup.screen_after("")
+            self.assertFalse((ask_config.LIVE / ask_popup.NO_X11_MARK).exists())
+            ask_popup.screen_after("xwayland")  # Then it went away again.
+            self.assertEqual(ask_popup.x11_lost, True)
+            text = ask_popup.no_x11_notice()
+            self.assertIn("isn't responding", text)
+            self.assertIn("restart the computer", text)
+            self.assertNotIn("Install", text)
+            ask_popup.screen_after("xwayland")  # Still gone: not told on every question.
+            self.assertEqual(ask_popup.x11_lost, False)
+            self.assertEqual(ask_popup.no_x11_notice(), "")
+
+    def test_a_window_that_never_showed_does_not_tell_again(self):
+        with self.copy("a"):
+            ask_popup.screen_after("xwayland")
+            self.assertTrue(ask_popup.no_x11_notice())
+            ask_popup.screen_after("")  # Ended without its page showing: the state still says "xwayland".
+            self.assertTrue((ask_config.LIVE / ask_popup.NO_X11_MARK).exists())
+            self.assertEqual(ask_popup.no_x11_notice(), "")
+
+    def test_stopped_responding_in_korean_and_no_screen_wins(self):
+        with self.copy("a"), patch.object(ask_popup, "x11_lost", True):
+            with patch.object(ask_popup, "config", {"LANGUAGE": "ko"}):
+                self.assertIn("응답하지 않아", ask_popup.no_x11_notice(once=False))
+            with patch.object(ask_popup, "no_x11", "display"):
+                self.assertIn("DISPLAY", ask_popup.no_x11_notice(once=False))
+
     def test_screen_refusal_maps_each_message(self):
         xw = "ask_popup_gtk: needs XWayland: this Wayland session has no X11"
         no = "ask_popup_gtk: DISPLAY and WAYLAND_DISPLAY are missing"
@@ -759,12 +791,42 @@ class NoXWaylandNoticeTests(unittest.TestCase):
         self.assertEqual(ask_popup.screen_refusal(3, no), "display")
         self.assertEqual(ask_popup.screen_refusal(1, xw), "")
         self.assertEqual(ask_popup.screen_refusal(3, "Gtk-WARNING: something else"), "")
+        # DISPLAY set but nothing answering: XWayland gone under Wayland; on a plain X11 desktop it stays unnamed.
+        gone = "Ask Me GTK unavailable: GTK cannot open the display (X11/Wayland)"
+        self.assertEqual(ask_popup.screen_refusal(3, gone, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}), "xwayland")
+        self.assertEqual(ask_popup.screen_refusal(3, gone, {"DISPLAY": ":0"}), "")
+
+    @unittest.skipUnless(sys.platform == "linux", "the Linux window path of run_ui")
+    def test_run_ui_tells_again_when_the_window_cannot_reach_xwayland_any_more(self):
+        fake = Path(self.tmp.name, "app")
+        fake.mkdir()
+        shown = fake / "ask_popup_gtk.py"
+        shown.write_text("import json, sys\nspec = json.load(open(sys.argv[1]))\n"
+                         "open(spec['screen_state'], 'w').write('ok')\n", encoding="utf-8")
+        gone = fake / "gone.py"
+        gone.write_text("import sys\nprint('Ask Me GTK unavailable: GTK cannot open the display (X11/Wayland)', "
+                        "file=sys.stderr)\nsys.exit(3)\n", encoding="utf-8")
+        spec = {"wait_sec": 5, "mode": "text", "text": "q"}
+        env = {**os.environ, "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}
+        with self.copy("a"), patch.object(ask_popup, "HERE", str(fake)), \
+                patch.object(ask_popup, "mode", "pre", create=True), patch.dict(os.environ, env, clear=True):
+            mark = ask_config.LIVE / ask_popup.NO_X11_MARK
+            ask_config.LIVE.mkdir(parents=True)
+            mark.touch()  # Told once already, earlier.
+            ask_popup.run_ui(spec)  # The page showed.
+            self.assertFalse(mark.exists())
+            shown.write_text(gone.read_text(encoding="utf-8"), encoding="utf-8")
+            ask_popup.run_ui(spec)  # XWayland gone.
+            self.assertEqual((ask_popup.no_x11, ask_popup.x11_lost), ("xwayland", True))
+            self.assertIn("isn't responding", ask_popup.no_x11_notice())
+            ask_popup.run_ui(spec)  # Still gone: quiet.
+            self.assertEqual(ask_popup.no_x11_notice(), "")
 
     def test_hook_matches_the_window_s_own_refusal_messages(self):
         # run_ui tells the two refusals apart by these words in ask_popup_gtk.py's stderr.
         source = (Path(ask_popup.__file__).parent / "ask_popup_gtk.py").read_text(encoding="utf-8")
         hook = Path(ask_popup.__file__).read_text(encoding="utf-8")
-        for words in ("needs XWayland", "WAYLAND_DISPLAY are missing"):
+        for words in ("needs XWayland", "WAYLAND_DISPLAY are missing", "GTK cannot open the display"):
             self.assertIn(words, source)
             self.assertIn(f'"{words}" in err', hook)
 
