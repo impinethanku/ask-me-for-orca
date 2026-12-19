@@ -115,7 +115,7 @@ Orca를 꺼도 Claude Code의 팝업은 계속 뜹니다. 멈추려면 패널에
 - Orca 1.4.248 이상
 - Windows: PowerShell 5.1, Python 3.10 이상
 - macOS: Python 3.9 이상. Apple Command Line Tools에 들어 있는 `python3`면 됩니다.
-- Linux: X11 데스크톱 또는 XWayland가 있는 Wayland, Python 3.9 이상, GTK 3와 WebKitGTK(`python3-gi`, `gir1.2-webkit2-4.1`), `xdotool`과 `xprop`. XWayland가 없으면 팝업이 뜨지 않아 채팅에서 답하고, 플러그인이 켜질 때마다 한 번 그 이유를 알려 줍니다.
+- Linux: X11 데스크톱 또는 XWayland가 있는 Wayland, Python 3.9 이상, GTK 3와 WebKitGTK(`python3-gi`, `gir1.2-webkit2-4.1`), `xdotool`과 `xprop`. XWayland가 없으면 팝업이 뜨지 않아 채팅에서 답하고, 플러그인이 켜질 때마다 한 번 그 이유를 알려 줍니다. 팝업이 잘 뜨다가 XWayland가 응답하지 않게 되면 다시 알려 줍니다.
 - Claude Code를 쓴다면: [훅](https://code.claude.com/docs/en/hooks)의 `args`와 `asyncRewake`를 지원하는 버전
 - OpenCode 질문에 팝업에서 답하려면: OpenCode 2.5 이상
 

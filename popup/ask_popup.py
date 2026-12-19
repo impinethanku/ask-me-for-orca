@@ -45,12 +45,23 @@ NO_X11_TEXT = {
           "XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 채팅에서 답하세요. "
           "이 안내를 그만 보려면 Orca에서 Ask Me 플러그인을 끄세요.",
 }
+# When popups showed earlier since the plugin started and XWayland then stopped answering: nothing to install.
+LOST_X11_TEXT = {
+    "en": "Ask Me couldn't show its popup because XWayland isn't responding. It usually comes back on its own, "
+          "so the next question may pop up normally. If it keeps failing, restart the computer. "
+          "You can also answer in the chat. To stop this message, turn off the Ask Me plugin in Orca.",
+    "ko": "XWayland가 응답하지 않아 Ask Me 팝업을 띄우지 못했습니다. 보통 저절로 돌아오니 다음 질문은 팝업으로 뜰 수 있습니다. "
+          "계속 안 되면 컴퓨터를 다시 시작하세요. 채팅에서 답해도 됩니다. "
+          "이 안내를 그만 보려면 Orca에서 Ask Me 플러그인을 끄세요.",
+}
 no_x11 = ""  # "xwayland" or "display" when the Linux window refused to open for lack of a screen.
+x11_lost = False  # The refusal came after a popup had shown since the plugin started (SCREEN_STATE was "ok").
 
 
 def no_x11_notice(once=True):
-    """The line telling the user why no popup appeared: once after each start of the Orca plugin, which removes
-    the mark (worker/main.mjs), unless asked for directly."""
+    """The line telling the user why no popup appeared, unless asked for directly: once after each start of the
+    Orca plugin, which removes the mark (worker/main.mjs), and once more each time popups showed in between
+    (screen_after removes it then)."""
     if not no_x11:
         return ""
     if once:
@@ -63,7 +74,7 @@ def no_x11_notice(once=True):
         except OSError:
             pass
     cfg = globals().get("config")
-    texts = NO_SCREEN_TEXT if no_x11 == "display" else NO_X11_TEXT
+    texts = NO_SCREEN_TEXT if no_x11 == "display" else LOST_X11_TEXT if x11_lost else NO_X11_TEXT
     return texts.get(cfg.get("LANGUAGE") if isinstance(cfg, dict) else "en", texts["en"])
 
 
@@ -99,6 +110,26 @@ def note_screen(state):
         write_whole(ask_config.LIVE / SCREEN_STATE, state)
     except OSError as exc:
         log(f"screen state {exc!r}")
+
+
+def screen_after(refused):
+    """After a Linux window ended. A refusal right after a popup showed means XWayland stopped answering, not that it
+    was never there. A window that showed (the GTK page wrote "ok") lets the chat be told again if popups stop."""
+    global no_x11, x11_lost
+    try:
+        before = (ask_config.LIVE / SCREEN_STATE).read_text(encoding="utf-8").strip()
+    except OSError:
+        before = ""
+    if refused:
+        no_x11 = refused
+        x11_lost = before == "ok"
+        note_screen(refused)
+    elif before == "ok":
+        # Only a window that showed removes the mark, never a refusal, so refusals at the same moment still tell once.
+        try:
+            (ask_config.LIVE / NO_X11_MARK).unlink(missing_ok=True)
+        except OSError as exc:
+            log(f"notice mark {exc!r}")
 
 
 def board_resend():
@@ -596,8 +627,8 @@ def ui_spec(spec):
 
 
 def run_ui(spec, session=None, live_id=None):
-    global no_x11
-    no_x11 = ""  # Each window says for itself: the settings window opens test popups again after one refused.
+    global no_x11, x11_lost
+    no_x11, x11_lost = "", False  # Each window says for itself: the settings window opens test popups again after one refused.
     deadline = time.monotonic() + spec["wait_sec"] + 60
     with ExitStack() as cleanup, tempfile.TemporaryDirectory(prefix="claude_ask_") as directory:
         if live_id:
@@ -698,10 +729,8 @@ def run_ui(spec, session=None, live_id=None):
                 errors.seek(0)
                 err = errors.read().decode('utf-8', 'replace')
                 log(f"{mode} ui {Path(ui).name} exit={process.returncode} out={op.exists()} err={err[:300]!r}")
-                refused = screen_refusal(process.returncode, err)
-                if refused:
-                    no_x11 = refused
-                    note_screen(no_x11)
+                if sys.platform == "linux":
+                    screen_after(screen_refusal(process.returncode, err))
             if op.exists():
                 got = json.loads(op.read_text(encoding="utf-8-sig"))
                 if protected or live_id and live.path(live_id, "hold").exists():

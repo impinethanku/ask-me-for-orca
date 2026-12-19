@@ -706,7 +706,7 @@ class NoXWaylandNoticeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="ask_noxw_")
         self.addCleanup(self.tmp.cleanup)
-        for name, value in (("no_x11", "xwayland"), ("config", {"LANGUAGE": "en"})):
+        for name, value in (("no_x11", "xwayland"), ("x11_lost", False), ("config", {"LANGUAGE": "en"})):
             patcher = patch.object(ask_popup, name, value, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -751,6 +751,38 @@ class NoXWaylandNoticeTests(unittest.TestCase):
             self.assertIn("XWayland", ask_popup.no_x11_notice())
             ask_popup.note_screen("ok")
             self.assertTrue((ask_config.LIVE / ask_popup.NO_X11_MARK).exists())
+
+    def test_told_again_when_xwayland_goes_away_after_popups_showed(self):
+        with self.copy("a"):
+            ask_popup.screen_after("xwayland")  # Missing from the start: install it.
+            self.assertIn("Install XWayland", ask_popup.no_x11_notice())
+            ask_popup.note_screen("ok")  # XWayland came back and a popup's page showed (ask_popup_gtk.py writes this).
+            ask_popup.screen_after("")
+            self.assertFalse((ask_config.LIVE / ask_popup.NO_X11_MARK).exists())
+            ask_popup.screen_after("xwayland")  # Then it went away again.
+            self.assertEqual(ask_popup.x11_lost, True)
+            text = ask_popup.no_x11_notice()
+            self.assertIn("isn't responding", text)
+            self.assertIn("restart the computer", text)
+            self.assertNotIn("Install", text)
+            ask_popup.screen_after("xwayland")  # Still gone: not told on every question.
+            self.assertEqual(ask_popup.x11_lost, False)
+            self.assertEqual(ask_popup.no_x11_notice(), "")
+
+    def test_a_window_that_never_showed_does_not_tell_again(self):
+        with self.copy("a"):
+            ask_popup.screen_after("xwayland")
+            self.assertTrue(ask_popup.no_x11_notice())
+            ask_popup.screen_after("")  # Ended without its page showing: the state still says "xwayland".
+            self.assertTrue((ask_config.LIVE / ask_popup.NO_X11_MARK).exists())
+            self.assertEqual(ask_popup.no_x11_notice(), "")
+
+    def test_stopped_responding_in_korean_and_no_screen_wins(self):
+        with self.copy("a"), patch.object(ask_popup, "x11_lost", True):
+            with patch.object(ask_popup, "config", {"LANGUAGE": "ko"}):
+                self.assertIn("응답하지 않아", ask_popup.no_x11_notice(once=False))
+            with patch.object(ask_popup, "no_x11", "display"):
+                self.assertIn("DISPLAY", ask_popup.no_x11_notice(once=False))
 
     def test_screen_refusal_maps_each_message(self):
         xw = "ask_popup_gtk: needs XWayland: this Wayland session has no X11"
