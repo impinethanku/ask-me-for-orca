@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 import { asker, chatQuestions } from './asks.mjs'
+import { problemAfter, startProblem, watchesScreen } from './screen.mjs'
 
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', 'popup')
 // Not under AppData: Python from the Microsoft Store gets a private copy of that folder.
@@ -49,12 +50,14 @@ const TEXT = {
   en: {
     webview: 'The WebView2 files could not be copied, so popups may use the plain Windows window. Restart the plugin after closing open popups.',
     download: 'The WebView2 files could not be downloaded from Microsoft, so popups use the plain Windows window. Check the connection, then restart the plugin.',
-    xwayland: "Popups can't open here. On Linux Ask Me needs X11, and this Wayland session has no XWayland. Install XWayland (the xwayland package) and sign in again, or turn off this plugin."
+    xwayland: "Popups can't open here. On Linux Ask Me needs X11, and this Wayland session has no XWayland. Install XWayland (the xwayland package) and sign in again, or turn off this plugin.",
+    display: "Popups can't open here: no screen reached the agents (neither DISPLAY nor WAYLAND_DISPLAY is set). Answer in the chat, or turn off this plugin."
   },
   ko: {
     webview: 'WebView2 파일을 복사하지 못해 팝업이 기본 Windows 창으로 뜰 수 있습니다. 열린 팝업을 닫고 플러그인을 다시 시작해 주세요.',
     download: 'Microsoft에서 WebView2 파일을 받지 못해 팝업이 기본 Windows 창으로 뜹니다. 인터넷 연결을 확인한 뒤 플러그인을 다시 시작해 주세요.',
-    xwayland: '여기서는 팝업을 띄울 수 없습니다. 리눅스에서 Ask Me는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 이 플러그인을 끄세요.'
+    xwayland: '여기서는 팝업을 띄울 수 없습니다. 리눅스에서 Ask Me는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 이 플러그인을 끄세요.',
+    display: '여기서는 팝업을 띄울 수 없습니다. 에이전트에 화면 정보가 전달되지 않았습니다(DISPLAY도 WAYLAND_DISPLAY도 없음). 채팅에서 답하거나 이 플러그인을 끄세요.'
   }
 }
 
@@ -264,8 +267,8 @@ const stops = []
 export default async function activate(orca) {
   const state = { language: 'en', paused: false, history: [], hooks: null, settingErrors: [], warning: '', problem: '' }
   let open = []
-  // Linux without XWayland: the popup window can't open (see ask_popup_gtk.py), so say so from the start.
-  let webviewProblem = process.platform === 'linux' && !process.env.DISPLAY ? 'xwayland' : ''
+  // Linux without DISPLAY: say from the start why popups may not open (screen.mjs).
+  let webviewProblem = startProblem()
   let shown = ''
 
   async function publish() {
@@ -282,12 +285,10 @@ export default async function activate(orca) {
     (reading ??= (async () => {
       try {
         open = await readOpen()
-        if (process.platform === 'linux' && !process.env.DISPLAY) {
-          // The hook may still find a screen (lifecycle.py use_screen). It leaves NO_X11_MARK when it can't;
-          // an open popup means it could.
-          const noScreen = await access(join(LIVE, '.no_xwayland_notice')).then(() => true, () => false)
-          if (noScreen) webviewProblem = 'xwayland'
-          else if (open.length) webviewProblem = ''
+        if (watchesScreen()) {
+          // The hook may still find a screen (lifecycle.py use_screen); ask_popup.py SCREEN_STATE says how it went.
+          const screen = await readFile(join(LIVE, '.screen_state'), 'utf8').then((t) => t.trim(), () => '')
+          webviewProblem = problemAfter(webviewProblem, screen, open.length)
         }
         state.history = await readHistory()
         await publish()
@@ -347,8 +348,11 @@ export default async function activate(orca) {
     const beating = setInterval(() => void beat().catch((error) => orca.log(`alive: ${error.message}`)), BEAT_MS)
     stops.push(() => clearInterval(beating), watchForRemoval)
     await copyApp()
-    // The agents' hooks tell the user once after each plugin start that popups can't open (ask_popup.py NO_X11_MARK).
-    if (process.platform === 'linux') await rm(join(LIVE, '.no_xwayland_notice'), { force: true }).catch(() => {})
+    // The agents' hooks tell the user once after each plugin start that popups can't open (ask_popup.py NO_X11_MARK),
+    // and the panel starts again from this worker's own DISPLAY.
+    if (process.platform === 'linux') {
+      for (const name of ['.no_xwayland_notice', '.screen_state']) await rm(join(LIVE, name), { force: true }).catch(() => {})
+    }
     if (process.platform === 'win32') {
       // In the background: popups use the plain window until the files are there.
       void ensureWebView().then((problem) => {

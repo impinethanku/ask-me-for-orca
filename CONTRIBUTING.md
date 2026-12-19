@@ -10,6 +10,8 @@ orca plugin test .
 orca plugin validate .
 ```
 
+On Linux, run them as `orca-ide plugin types .`, `orca-ide plugin test .` and `orca-ide plugin validate .`: `orca` there is the GNOME screen reader.
+
 To try your copy, add the folder under Settings → Plugins → Development folders.
 
 ## Tests on each OS
@@ -20,14 +22,15 @@ To try your copy, add the folder under Settings → Plugins → Development fold
 |---|---|---|
 | Windows | `python scripts/check_ran.py` | The WebView2 popup, the fallback window and placement, off-screen |
 | macOS | `/usr/bin/python3 scripts/check_ran.py` | The macOS popup window, off-screen |
-| Linux | `xvfb-run -a -s "-screen 0 1280x1024x24" python3 scripts/check_ran.py` with `GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 ASK_ME_REQUIRE_GTK=1` | The GTK popup, on a virtual screen only |
+| Linux | `GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 ASK_ME_REQUIRE_GTK=1 xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/python3 scripts/check_ran.py` | The GTK popup, on a virtual screen only |
 
 On Windows, add this folder to Orca once first (see above): the plugin downloads the WebView2 files into `~/.ask-popup-orca/app/wv2`, and the popup tests borrow them from there.
 
-On Linux the tests also need `python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libxss1 xvfb openbox x11-utils x11-apps xdotool xclip scrot`.
+Use the system Python (`/usr/bin/python3`) on Linux: a virtual environment's `python3` can't import `python3-gi`. On Linux the tests also need `python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libxss1 xvfb openbox x11-utils x11-apps xdotool xclip scrot fonts-noto-cjk`.
 
 - A skip in `allowed_skips.json` means the test can't run on that OS, such as the macOS window on Windows. Any other skip fails the check.
-- After you add, rename or remove a test, run the command for your OS with `--update-expected` added and commit the changed list.
+- After you add, rename or remove a test, run the command for your OS with `--update-expected` added and commit the changed list. GTK tests are found only on Linux, so update their IDs there.
+- `--update-expected` doesn't touch `allowed_skips.json`. A new test that can't run on some OS (a GTK test on Windows and macOS, say) needs its ID there, with each such OS.
 - The tests use a temporary folder, so your Claude Code settings aren't touched.
 - Use made-up questions in tests, issues and screenshots.
 - Screen text comes in English and Korean. If you only know one, leave the other to us.

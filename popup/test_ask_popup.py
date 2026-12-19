@@ -706,7 +706,7 @@ class NoXWaylandNoticeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="ask_noxw_")
         self.addCleanup(self.tmp.cleanup)
-        for name, value in (("no_x11", True), ("config", {"LANGUAGE": "en"})):
+        for name, value in (("no_x11", "xwayland"), ("config", {"LANGUAGE": "en"})):
             patcher = patch.object(ask_popup, name, value, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -734,6 +734,31 @@ class NoXWaylandNoticeTests(unittest.TestCase):
             for thread in threads:
                 thread.join()
         self.assertEqual(sum(bool(text) for text in told), 1)
+
+    def test_no_screen_at_all_says_so_not_xwayland(self):
+        with self.copy("a"), patch.object(ask_popup, "no_x11", "display"):
+            text = ask_popup.no_x11_notice(once=False)
+        self.assertIn("DISPLAY", text)
+        self.assertNotIn("XWayland", text)
+
+    def test_screen_state_is_written_for_the_panel(self):
+        with self.copy("a"):
+            for state in ("xwayland", "ok", "display"):
+                ask_popup.note_screen(state)
+                self.assertEqual((ask_config.LIVE / ask_popup.SCREEN_STATE).read_text(encoding="utf-8"), state)
+            self.assertEqual([p.name for p in ask_config.LIVE.iterdir() if p.name.endswith(".tmp")], [])
+            # The notice mark is separate: a popup that showed does not reset "told once".
+            self.assertIn("XWayland", ask_popup.no_x11_notice())
+            ask_popup.note_screen("ok")
+            self.assertTrue((ask_config.LIVE / ask_popup.NO_X11_MARK).exists())
+
+    def test_hook_matches_the_window_s_own_refusal_messages(self):
+        # run_ui tells the two refusals apart by these words in ask_popup_gtk.py's stderr.
+        source = (Path(ask_popup.__file__).parent / "ask_popup_gtk.py").read_text(encoding="utf-8")
+        hook = Path(ask_popup.__file__).read_text(encoding="utf-8")
+        for words in ("needs XWayland", "WAYLAND_DISPLAY are missing"):
+            self.assertIn(words, source)
+            self.assertIn(f'"{words}" in err', hook)
 
     def test_each_installed_copy_tells_its_own_first_time(self):
         for name in ("a", "b"):

@@ -84,6 +84,10 @@
   "windows": "The GTK popup is the Linux window",
   "mac": "The GTK popup is the Linux window"
  },
+ "test_ask_popup_gtk.GTKPopupTests.test_shown_popup_tells_the_panel_there_is_a_screen": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
  "test_ask_popup_gtk.GTKPopupTests.test_simultaneous_popups_stack_and_cleanup": {
   "windows": "The GTK popup is the Linux window",
   "mac": "The GTK popup is the Linux window"
@@ -210,6 +214,9 @@
   "windows": "POSIX only"
  },
  "test_posix.PosixTests.test_live_lock_shared_across_runtime_environments": {
+  "windows": "POSIX only"
+ },
+ "test_posix.PosixTests.test_log_skips_a_fifo_symlink_or_foreign_file_at_its_shared_path": {
   "windows": "POSIX only"
  },
  "test_posix.PosixTests.test_mac_helper_belongs_to_the_running_app": {

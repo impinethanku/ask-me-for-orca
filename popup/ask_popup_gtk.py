@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from urllib.parse import unquote, urlparse
 
 
@@ -309,7 +310,7 @@ class Popup:
                 # XWayland has no XScreenSaver extension; the popup still opens, it just never closes for being away.
                 print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
                 self.away_sec = 0
-                self.clear_away_note = True  # The page loads later; see on_message "size".
+                self.clear_away_note = True  # The page loads later; page_shown() clears it.
         test = spec.get("_test") or {}
         self.scale = max(1, float(test.get("scale") or 1))
         self.width = int((640 if spec.get("mode") == "settings" else 600) * self.scale)
@@ -463,7 +464,32 @@ class Popup:
 
     def on_load_changed(self, web, event):
         if event == self.WebKit2.LoadEvent.FINISHED:
-            self.ready = True
+            self.page_shown()
+
+    def page_shown(self):
+        """The page loaded or sent its first size, whichever comes first (a folded popup sends no size)."""
+        state = self.spec.get("screen_state")
+        if state and not getattr(self, "screen_noted", False):
+            # GTK opened a window on this display, so popups can show here. Tried again on the next signal if it fails.
+            try:
+                path = Path(state)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # Unique even for two writes in one process.
+                try:
+                    tmp.write_text("ok", encoding="utf-8")
+                    os.replace(tmp, path)
+                finally:
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                self.screen_noted = True
+            except OSError:
+                pass  # Tried again on the next load or size signal.
+        if getattr(self, "clear_away_note", False):
+            self.clear_away_note = False
+            self.drop_away_note()
+        self.ready = True
 
     def on_process_failed(self, web, reason):
         self.abort("WebKit web process terminated: " + str(reason))
@@ -499,7 +525,11 @@ class Popup:
                     idle.close()
                 except Exception:
                     pass
-                self.drop_away_note()
+                # Before the page has loaded its script can't run yet; page_shown() clears the note then.
+                if self.ready:
+                    self.drop_away_note()
+                else:
+                    self.clear_away_note = True
         return True
 
     def check_board(self):
@@ -745,16 +775,7 @@ class Popup:
             msg = json.loads(raw)
             action = msg.get("type")
             if action == "size":
-                mark = self.spec.get("no_screen_mark")
-                if mark and not self.ready:
-                    try:
-                        Path(mark).unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                if getattr(self, "clear_away_note", False):
-                    self.clear_away_note = False
-                    self.drop_away_note()
-                self.ready = True
+                self.page_shown()
                 if not self.folded:
                     self.place(int(float(msg["h"]) * self.scale))
             elif action == "ready":

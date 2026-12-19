@@ -86,11 +86,14 @@ class GTKHelpers:
         command = ["openbox", "--sm-disable"]
         if cls.RC:
             cls.rc = tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False)
+            cls.addClassCleanup(os.unlink, cls.rc.name)  # Also when setup fails below.
             cls.rc.write(cls.RC)
             cls.rc.close()
             command += ["--config-file", cls.rc.name]
         cls.wm_log = tempfile.TemporaryFile()  # A file, not a pipe: a full pipe would stall openbox.
+        cls.addClassCleanup(cls.wm_log.close)
         cls.wm = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=cls.wm_log)
+        cls.addClassCleanup(cls.stop_wm)  # Also when setup fails below; tearDownClass isn't run then.
         # openbox quits soon after starting when another window manager holds this display,
         # even one without the EWMH check above.
         until = time.monotonic() + 1.5
@@ -103,15 +106,13 @@ class GTKHelpers:
         RESULTS.mkdir(parents=True, exist_ok=True)
 
     @classmethod
-    def tearDownClass(cls):
+    def stop_wm(cls):
         cls.wm.terminate()
         try:
             cls.wm.wait(timeout=5)
         except subprocess.TimeoutExpired:
             cls.wm.kill()
             cls.wm.wait(timeout=5)
-        if cls.RC:
-            os.unlink(cls.rc.name)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="ask_gtk_test_")
@@ -306,6 +307,17 @@ class GTKPopupTests(GTKHelpers, unittest.TestCase):
         self.key("ctrl+Return")
         response = self.result(proc, output)
         self.assertEqual(response, {"answer": "typing via xdotool"})
+
+    def test_shown_popup_tells_the_panel_there_is_a_screen(self):
+        state = self.root / "screen_state"
+        state.write_text("xwayland", encoding="utf-8")  # An earlier window failed; this one opens.
+        proc, window, output = self.popup(screen_state=str(state))
+        until = time.monotonic() + 5
+        while time.monotonic() < until and state.read_text(encoding="utf-8") != "ok":
+            time.sleep(.1)
+        self.assertEqual(state.read_text(encoding="utf-8"), "ok")
+        self.click(window, 573, 26)
+        self.assertEqual(self.result(proc, output), {"closed": True})
 
     def test_skip_and_close(self):
         for mode in ("skip", "close"):
