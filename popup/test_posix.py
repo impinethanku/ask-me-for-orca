@@ -233,6 +233,28 @@ class PosixTests(unittest.TestCase):
             self.assertEqual(child.returncode, 0, error)
         self.assertEqual(sorted(output.strip() for output, _ in results), ["lost", "won"])
 
+    def test_log_skips_a_fifo_symlink_or_foreign_file_at_its_shared_path(self):
+        root = Path(tempfile.mkdtemp(prefix="ask_logpath_"))
+        self.addCleanup(__import__("shutil").rmtree, root)
+        fifo, target, link = root / "fifo", root / "target", root / "link"
+        os.mkfifo(fifo)
+        target.write_text("keep", encoding="utf-8")
+        link.symlink_to(target)
+        for path in (fifo, link):
+            started = time.monotonic()
+            self.assertIsNone(ask_popup.own_file(str(path)), path.name)
+            self.assertLess(time.monotonic() - started, 1, "opening must not wait for a reader")
+        for name in ("fifo", "link"):
+            log = root / name
+            with patch.object(ask_popup, "LOG", str(log)):
+                started = time.monotonic()
+                ask_popup.log("line")  # The FIFO or link at the log path itself: never blocks or writes through it.
+                self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+        fd = ask_popup.own_file(str(root / "new.log"))
+        self.assertIsNotNone(fd)
+        os.close(fd)
+
     def test_private_lock_directory(self):
         with PopupSession(uuid4().hex):
             lock_dir = Path(live.posix_lock_dir())
@@ -320,6 +342,7 @@ class PosixTests(unittest.TestCase):
              patch.object(lifecycle, "inactive", return_value=False), \
              patch.object(ask_popup, "idle_sec", return_value=0), \
              patch.object(ask_popup, "front_exe", return_value=""), \
+             patch.object(ask_popup, "away_supported", return_value=True), \
              patch.object(ask_popup.sys, "platform", "linux"), \
              patch.object(ask_popup.subprocess, "Popen", side_effect=start), \
              patch.object(sys, "argv", ["ask_popup.py", "ask"]), \

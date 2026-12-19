@@ -13,10 +13,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from urllib.parse import unquote, urlparse
 
 
 EXIT_UNAVAILABLE = 3
+NEEDS_XWAYLAND = "needs XWayland: Ask Me shows its window through X11 on Linux"
 BRIDGE = """(function () {
   var listeners = [];
   window.chrome = window.chrome || {};
@@ -43,10 +45,10 @@ def unavailable(reason):
 def load_gtk():
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         raise RuntimeError("DISPLAY and WAYLAND_DISPLAY are missing")
-    if os.environ.get("DISPLAY"):
-        os.environ["GDK_BACKEND"] = "x11"
-    elif os.environ.get("WAYLAND_DISPLAY"):
-        os.environ["GDK_BACKEND"] = "wayland"
+    if not os.environ.get("DISPLAY"):
+        # WebKit draws an empty window under a bare Wayland session (seen on WSLg), so X11 is required.
+        raise RuntimeError(NEEDS_XWAYLAND)
+    os.environ["GDK_BACKEND"] = "x11"
     try:
         import gi
         gi.require_version("Gtk", "3.0")
@@ -300,7 +302,15 @@ class Popup:
         self.closed = False
         self.folded = False
         self.away_sec = float(spec.get("away_sec") or 0)
-        self.idle = X11Idle() if self.away_sec > 0 else None
+        self.idle = None
+        if self.away_sec > 0:
+            try:
+                self.idle = X11Idle()
+            except RuntimeError as exc:
+                # XWayland has no XScreenSaver extension; the popup still opens, it just never closes for being away.
+                print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
+                self.away_sec = 0
+                self.clear_away_note = True  # The page loads later; page_shown() clears it.
         test = spec.get("_test") or {}
         self.scale = max(1, float(test.get("scale") or 1))
         self.width = int((640 if spec.get("mode") == "settings" else 600) * self.scale)
@@ -454,7 +464,32 @@ class Popup:
 
     def on_load_changed(self, web, event):
         if event == self.WebKit2.LoadEvent.FINISHED:
-            self.ready = True
+            self.page_shown()
+
+    def page_shown(self):
+        """The page loaded or sent its first size, whichever comes first (a folded popup sends no size)."""
+        state = self.spec.get("screen_state")
+        if state and not getattr(self, "screen_noted", False):
+            # GTK opened a window on this display, so popups can show here. Tried again on the next signal if it fails.
+            try:
+                path = Path(state)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # Unique even for two writes in one process.
+                try:
+                    tmp.write_text("ok", encoding="utf-8")
+                    os.replace(tmp, path)
+                finally:
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                self.screen_noted = True
+            except OSError:
+                pass  # Tried again on the next load or size signal.
+        if getattr(self, "clear_away_note", False):
+            self.clear_away_note = False
+            self.drop_away_note()
+        self.ready = True
 
     def on_process_failed(self, web, reason):
         self.abort("WebKit web process terminated: " + str(reason))
@@ -482,9 +517,19 @@ class Popup:
                     self.reason, self.result = "away", {"away": True}
                     self.window.destroy()
                     return False
-            except RuntimeError as exc:
-                self.abort(str(exc))
-                return False
+            except Exception as exc:
+                # Losing the idle check later only turns off closing for being away; the question stays open.
+                print("Ask Me GTK: away check off: " + str(exc), file=sys.stderr)
+                idle, self.idle, self.away_sec = self.idle, None, 0
+                try:
+                    idle.close()
+                except Exception:
+                    pass
+                # Before the page has loaded its script can't run yet; page_shown() clears the note then.
+                if self.ready:
+                    self.drop_away_note()
+                else:
+                    self.clear_away_note = True
         return True
 
     def check_board(self):
@@ -535,7 +580,16 @@ class Popup:
             return
         self.closed = True
         if self.idle:
-            self.idle.close()
+            try:
+                self.idle.close()
+            except Exception:
+                pass  # Closing the away check must not stop the rest of the cleanup.
+        try:
+            self.finish()
+        finally:
+            self.Gtk.main_quit()  # Whatever failed above, the window process must still end.
+
+    def finish(self):
         clear_place(self.place_path)
         if self.spec.get("fold"):
             try:
@@ -558,7 +612,6 @@ class Popup:
             except OSError as exc:
                 print("Ask Me GTK result write failed: " + str(exc), file=sys.stderr)
                 self.failed = True
-        self.Gtk.main_quit()
 
     def save_draft(self):
         if not self.draft.get("has"):
@@ -708,13 +761,21 @@ class Popup:
         screen, px, py = pointer.get_position()
         self.window.begin_move_drag(1, int(px), int(py), self.Gdk.CURRENT_TIME)
 
+    def drop_away_note(self):
+        """The page says it closes after a while with no input; without the away check it doesn't."""
+        try:
+            self.web.run_javascript("SPEC.away_sec = 0; if (!SPEC.test) document.getElementById('note').textContent = '';",
+                                    None, None, None)
+        except Exception as exc:  # Only a stale line on the page; the popup keeps working.
+            print("Ask Me GTK: away note: " + str(exc), file=sys.stderr)
+
     def on_message(self, manager, javascript_result):
         try:
             raw = javascript_result.get_js_value().to_string()
             msg = json.loads(raw)
             action = msg.get("type")
             if action == "size":
-                self.ready = True
+                self.page_shown()
                 if not self.folded:
                     self.place(int(float(msg["h"]) * self.scale))
             elif action == "ready":
@@ -729,6 +790,9 @@ class Popup:
                               "fields": msg.get("fields") or []}
                 if "images" in msg:
                     self.draft_images = msg["images"] or []
+                draft_file = (self.spec.get("_test") or {}).get("draft_file")
+                if draft_file:
+                    Path(draft_file).write_text(self.draft["text"], encoding="utf-8")
                 typing = self.spec.get("typing")
                 if typing:
                     if self.draft["has"]:

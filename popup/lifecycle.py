@@ -91,7 +91,8 @@ def orca_running(info):
     """The same Orca process as the worker's: the id alone could belong to another program by now."""
     path, exe = program_of(info.get("pid")) if info.get("pid") else "", str(info.get("exe"))
     if sys.platform == "darwin":  # The worker runs in a helper app inside Orca.app, so compare the outer app.
-        path, exe = app_bundle(path), app_bundle(exe)
+        # Resolve links first, or a link outside the app would never match the app it points into.
+        path, exe = app_bundle(os.path.realpath(path) if path else ""), app_bundle(os.path.realpath(exe))
     try:
         return bool(path) and os.path.samefile(path, exe)  # Also through a link.
     except OSError:

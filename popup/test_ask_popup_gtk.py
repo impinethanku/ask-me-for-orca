@@ -13,6 +13,9 @@ import unittest
 import zlib
 import struct
 
+if not sys.platform.startswith("linux"):
+    raise unittest.SkipTest("The GTK popup is the Linux window")
+
 import ask_config
 import ask_popup
 import ask_popup_gtk
@@ -57,22 +60,53 @@ def await_width(get_width, expected, timeout=8):
     return False
 
 
-class GTKPopupTests(unittest.TestCase):
+def workarea_height():
+    """The work area height openbox publishes, read without GDK so the test doesn't reuse the popup's own code."""
+    found = re.search(r"=\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)", run("xprop", "-root", "_NET_WORKAREA", timeout=5).stdout)
+    return int(found.group(4)) if found else None
+
+
+class GTKHelpers:
+    RC = None  # an openbox rc.xml for this class, or None for openbox's defaults
+
     @classmethod
     def setUpClass(cls):
         if (not os.environ.get("DISPLAY") or os.environ.get("GDK_BACKEND") != "x11"
                 or os.environ.get("LIBGL_ALWAYS_SOFTWARE") != "1"):
-            raise RuntimeError("Run only with GDK_BACKEND=x11 and LIBGL_ALWAYS_SOFTWARE=1 under xvfb-run")
+            # These windows must never open on a real screen. CI sets ASK_ME_REQUIRE_GTK=1 so a skip fails there.
+            why = "Run only with GDK_BACKEND=x11 and LIBGL_ALWAYS_SOFTWARE=1 under xvfb-run"
+            if os.environ.get("ASK_ME_REQUIRE_GTK") == "1":
+                raise RuntimeError(why)
+            raise unittest.SkipTest(why)
         check = run("xdpyinfo", timeout=5).stdout
         if "X.Org" not in check and "Xvfb" not in check:
             raise RuntimeError("This test requires an Xvfb display")
-        cls.wm = subprocess.Popen(["openbox", "--sm-disable"],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(.6)
+        if "window id #" in run("xprop", "-root", "_NET_SUPPORTING_WM_CHECK", check=False, timeout=5).stdout:
+            raise RuntimeError("Another window manager is already running on this display")
+        command = ["openbox", "--sm-disable"]
+        if cls.RC:
+            cls.rc = tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False)
+            cls.addClassCleanup(os.unlink, cls.rc.name)  # Also when setup fails below.
+            cls.rc.write(cls.RC)
+            cls.rc.close()
+            command += ["--config-file", cls.rc.name]
+        cls.wm_log = tempfile.TemporaryFile()  # A file, not a pipe: a full pipe would stall openbox.
+        cls.addClassCleanup(cls.wm_log.close)
+        cls.wm = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=cls.wm_log)
+        cls.addClassCleanup(cls.stop_wm)  # Also when setup fails below; tearDownClass isn't run then.
+        # openbox quits soon after starting when another window manager holds this display,
+        # even one without the EWMH check above.
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until and cls.wm.poll() is None:
+            time.sleep(.1)
+        if cls.wm.poll() is not None:
+            cls.wm_log.seek(0)
+            err = cls.wm_log.read().decode(errors="replace").strip()
+            raise RuntimeError("openbox exited with code %s: %s" % (cls.wm.returncode, err or "no message"))
         RESULTS.mkdir(parents=True, exist_ok=True)
 
     @classmethod
-    def tearDownClass(cls):
+    def stop_wm(cls):
         cls.wm.terminate()
         try:
             cls.wm.wait(timeout=5)
@@ -110,7 +144,9 @@ class GTKPopupTests(unittest.TestCase):
                "place": str(self.root / ("popup" + str(self.counter) + ".place"))}
         raw.update(extra)
         ready_file = self.root / ("ready" + str(self.counter))
-        raw["_test"] = {**(raw.get("_test") or {}), "ready_file": str(ready_file), "wait": 80}
+        self.draft_file = self.root / ("draft" + str(self.counter) + ".txt")
+        raw["_test"] = {**(raw.get("_test") or {}), "ready_file": str(ready_file), "wait": 80,
+                        "draft_file": str(self.draft_file)}
         spec = ask_popup.ui_spec(raw)
         spec_path = self.root / ("spec" + str(self.counter) + ".json")
         output = self.root / ("out" + str(self.counter) + ".json")
@@ -125,8 +161,22 @@ class GTKPopupTests(unittest.TestCase):
         self.processes.append(proc)
         window = self.find_window(title, proc)
         self.assertTrue(await_file(ready_file, 12), "WebKit page not ready")
-        time.sleep(.25)
+        self.await_settled(window)
         return proc, window, output
+
+    def await_settled(self, window, timeout=4):
+        # The page can still resize the window after "ready" (late fonts on a cold start),
+        # so clicks measured from the first size could miss the answer box.
+        last, still_since = None, time.monotonic()
+        until = time.monotonic() + timeout
+        while time.monotonic() < until:
+            now = self.geometry(window)
+            if now != last:
+                last, still_since = now, time.monotonic()
+            elif time.monotonic() - still_since >= .5:
+                return
+            time.sleep(.1)
+        self.fail("Popup window kept changing size or place: last %r" % (last,))
 
     def find_window(self, title, proc):
         until = time.monotonic() + 12
@@ -155,7 +205,51 @@ class GTKPopupTests(unittest.TestCase):
         time.sleep(.2)
 
     def type(self, value):
+        # Right after a click the answer box may not have the keyboard yet (seen on a cold CI runner:
+        # the first letters were lost). Probe with one letter, read the draft text the page reports,
+        # erase every probe letter that arrived (late ones included), then type and check the value.
+        def text():
+            try:
+                return self.draft_file.read_text(encoding="utf-8")
+            except OSError:
+                return ""
+
+        def wait_for(check, timeout):
+            until = time.monotonic() + timeout
+            while time.monotonic() < until:
+                if check():
+                    return True
+                time.sleep(.06)
+            return check()
+
+        # Every caller types into an empty answer box, so the result must be exactly the value.
+        self.assertEqual(text(), "", "type() expects an empty answer box")
+        for _ in range(10):
+            run("xdotool", "type", "--clearmodifiers", "--", "x")
+            if wait_for(lambda: text() != "", 1):
+                break
+        else:
+            self.fail("The answer box never took keyboard input")
+        settled_since = None
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            if text():
+                for _ in range(len(text())):
+                    run("xdotool", "key", "--clearmodifiers", "BackSpace")
+                settled_since = None
+            elif settled_since is None:
+                settled_since = time.monotonic()
+            elif time.monotonic() - settled_since >= .6:
+                break
+            time.sleep(.15)
+        self.assertEqual(text(), "", "The focus check letters were not all erased")
         run("xdotool", "type", "--clearmodifiers", "--delay", "20", "--", value)
+        # A late probe letter or a lost one makes this fail instead of passing with the wrong answer.
+        self.assertTrue(wait_for(lambda: text() == value, 4), "Typed text is not exactly %r: %r" % (value, text()))
+        held_until = time.monotonic() + .6
+        while time.monotonic() < held_until:
+            self.assertEqual(text(), value, "The answer changed after typing")
+            time.sleep(.06)
 
     def key(self, name):
         run("xdotool", "key", "--clearmodifiers", name)
@@ -176,6 +270,8 @@ class GTKPopupTests(unittest.TestCase):
         self.assertTrue(output.is_file(), stderr.decode("utf-8", "replace")[-1000:])
         return json.loads(output.read_text(encoding="utf-8"))
 
+
+class GTKPopupTests(GTKHelpers, unittest.TestCase):
     def test_single_choice_mouse_send_and_capture(self):
         question = {"question": "어떤 옵션을 선택할까요?", "header": "선택",
                     "multiSelect": False, "options": [{"label": "첫 번째", "description": "간단한 설명"},
@@ -211,6 +307,17 @@ class GTKPopupTests(unittest.TestCase):
         self.key("ctrl+Return")
         response = self.result(proc, output)
         self.assertEqual(response, {"answer": "typing via xdotool"})
+
+    def test_shown_popup_tells_the_panel_there_is_a_screen(self):
+        state = self.root / "screen_state"
+        state.write_text("xwayland", encoding="utf-8")  # An earlier window failed; this one opens.
+        proc, window, output = self.popup(screen_state=str(state))
+        until = time.monotonic() + 5
+        while time.monotonic() < until and state.read_text(encoding="utf-8") != "ok":
+            time.sleep(.1)
+        self.assertEqual(state.read_text(encoding="utf-8"), "ok")
+        self.click(window, 573, 26)
+        self.assertEqual(self.result(proc, output), {"closed": True})
 
     def test_skip_and_close(self):
         for mode in ("skip", "close"):
@@ -529,7 +636,8 @@ class GTKPopupTests(unittest.TestCase):
         long, lw, lo = self.popup(text="상세 질문에 답해 주세요.\n\n" + ("문단 내용을 확인해 주세요. " * 12 + "\n\n") * 9)
         long_height = self.geometry(lw)[3]
         self.assertGreater(long_height, short_height, (short_height, long_height))
-        self.assertLessEqual(long_height, 850)
+        # The popup stops at 85% of the work area. GTKWorkareaTests checks it with a work area smaller than the screen.
+        self.assertLessEqual(long_height, int(workarea_height() * .85))
         slot = json.loads((self.root / "popup2.place").read_text())
         self.assertEqual(slot["Height"], long_height)
         self.click(lw, 573, 25)
@@ -550,6 +658,23 @@ class GTKPopupTests(unittest.TestCase):
         slots = [json.loads(path.read_text()) for path in paths]
         self.assertEqual(len({(s["Top"], s["Column"]) for s in slots}), 3, slots)
         self.assertTrue(all(s["Test"] for s in slots))
+
+
+class GTKWorkareaTests(GTKHelpers, unittest.TestCase):
+    """A panel-like 200px top margin makes the work area smaller than the screen."""
+    RC = ('<?xml version="1.0"?><openbox_config xmlns="http://openbox.org/3.4/rc">'
+          "<margins><top>200</top><bottom>0</bottom><left>0</left><right>0</right></margins></openbox_config>")
+
+    def test_height_limit_uses_work_area_not_screen(self):
+        screen_h = int(re.search(r"dimensions:\s+\d+x(\d+)", run("xdpyinfo", timeout=5).stdout).group(1))
+        until = time.monotonic() + 5
+        while workarea_height() != screen_h - 200 and time.monotonic() < until:
+            time.sleep(.1)
+        self.assertEqual(workarea_height(), screen_h - 200, "openbox did not apply the 200px margin")
+        long, window, output = self.popup(text="상세 질문에 답해 주세요.\n\n" + ("문단 내용을 확인해 주세요. " * 12 + "\n\n") * 9)
+        self.assertEqual(self.geometry(window)[3], int((screen_h - 200) * .85))
+        self.click(window, 573, 25)
+        self.result(long, output)
 
 
 if __name__ == "__main__":

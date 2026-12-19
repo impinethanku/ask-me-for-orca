@@ -107,8 +107,8 @@ if (-not ($preSpec._test -and $preSpec._test.scale)) {
 }
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$LOG = Join-Path $env:TEMP "claude_ask_popup.log"
-function Log($m) { try { Add-Content -ErrorAction Stop -Path $LOG -Encoding UTF8 -Value ("{0:HH:mm:ss} ui  {1}" -f (Get-Date), $m) } catch {} }
+. (Join-Path $PSScriptRoot 'ask_popup_log.ps1')
+function Log($m) { Write-PopupLog "ui " $m }
 # 이벤트 처리 중 예외가 나도 '.NET Framework 처리되지 않은 예외' 창을 띄우지 않고 로그에만 남긴다
 [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException)
 [System.Windows.Forms.Application]::add_ThreadException({ param($o, $ev) Log "unhandled: $($ev.Exception.Message)" })

@@ -7,3 +7,5 @@ __pycache__/
 /popup/ask-popup.lastcall
 /popup/ask-popup.registered
 /popup/live/
+/popup/history/
+/popup/wv2/

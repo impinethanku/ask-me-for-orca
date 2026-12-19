@@ -33,7 +33,8 @@ function Reserve-PopupPlace {
     foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter *.place -ErrorAction SilentlyContinue)) {
       try {
         $slot = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json
-        if ($file.FullName -eq $Path) { $own = $slot; continue }
+        # Every record sits in $dir, so the name alone finds ours even when $Path is a short 8.3 path.
+        if ($file.Name -eq [IO.Path]::GetFileName($Path)) { $own = $slot; continue }
         if (-not $slot.Pid -or $null -eq $slot.Top -or $null -eq $slot.Bottom) { continue }
         $process = [Diagnostics.Process]::GetProcessById([int]$slot.Pid)
         $process.Dispose()

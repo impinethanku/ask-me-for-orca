@@ -9,10 +9,43 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  tests:
-    runs-on: windows-latest
-    timeout-minutes: 10
+  # Each job runs every popup test; check_ran.py fails if an expected test didn't run
+  # or was skipped without an entry in scripts/allowed_skips.json for that OS.
+  # Worker logic that runs without Orca: the other worker tests need orca/testing, which ships inside the Orca app.
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python -m unittest test_ask_popup
-        working-directory: popup
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: node --test test/screen.test.ts
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # GitHub runners can't show the popup windows; those tests run before each push on real Windows and macOS.
+      - run: python scripts/check_ran.py --os windows --ci --hang-after 780
+        env:
+          ASK_POPUP_HEADLESS: "1"
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libxss1 xvfb openbox x11-utils x11-apps xdotool xclip scrot procps fonts-noto-cjk
+      - run: xvfb-run -a -s "-screen 0 1280x1024x24" /usr/bin/python3 scripts/check_ran.py --os linux --hang-after 780
+        env:
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          ASK_ME_REQUIRE_GTK: "1"
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: /usr/bin/python3 scripts/check_ran.py --os mac --ci --hang-after 780
+        env:
+          ASK_POPUP_HEADLESS: "1"

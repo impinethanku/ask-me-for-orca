@@ -2,12 +2,13 @@
 
 import ctypes
 import ctypes.util
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import ntpath
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,78 @@ UI_WV = os.path.join(HERE, "ask_popup_wv.ps1")
 LOG = os.path.join(tempfile.gettempdir(), "claude_ask_popup.log")
 NO_WINDOW = 0x08000000
 LOG_MAX = 256 * 1024  # One older file is kept beside it.
+NO_X11_MARK = ".no_xwayland_notice"  # In ask_config.LIVE, so each installed copy has its own. worker/main.mjs removes it.
+# Whether the last Linux window could show: "ok" (the GTK page showed), "xwayland" or "display" (it refused).
+# The panel warning (worker/main.mjs) reads it; NO_X11_MARK only records that the chat was told.
+SCREEN_STATE = ".screen_state"
+NO_SCREEN_TEXT = {
+    "en": "Ask Me can't show its popup: no screen reached it (neither DISPLAY nor WAYLAND_DISPLAY is set). "
+          "Answer in the chat. To stop this message, turn off the Ask Me plugin in Orca.",
+    "ko": "Ask Me 팝업을 띄울 화면을 찾지 못했습니다(DISPLAY도 WAYLAND_DISPLAY도 없음). 채팅에서 답하세요. "
+          "이 안내를 그만 보려면 Orca에서 Ask Me 플러그인을 끄세요.",
+}
+NO_X11_TEXT = {
+    "en": "Ask Me can't show its popup here. On Linux it needs X11, and this Wayland session has no XWayland. "
+          "Install XWayland (the xwayland package) and sign in again, or answer in the chat. "
+          "To stop this message, turn off the Ask Me plugin in Orca.",
+    "ko": "Ask Me 팝업을 띄울 수 없습니다. 리눅스에서는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. "
+          "XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 채팅에서 답하세요. "
+          "이 안내를 그만 보려면 Orca에서 Ask Me 플러그인을 끄세요.",
+}
+no_x11 = ""  # "xwayland" or "display" when the Linux window refused to open for lack of a screen.
+
+
+def no_x11_notice(once=True):
+    """The line telling the user why no popup appeared: once after each start of the Orca plugin, which removes
+    the mark (worker/main.mjs), unless asked for directly."""
+    if not no_x11:
+        return ""
+    if once:
+        # Only the call that creates the mark tells, so questions asked at the same moment don't both tell.
+        try:
+            ask_config.LIVE.mkdir(parents=True, exist_ok=True)
+            os.close(os.open(ask_config.LIVE / NO_X11_MARK, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            return ""
+        except OSError:
+            pass
+    cfg = globals().get("config")
+    texts = NO_SCREEN_TEXT if no_x11 == "display" else NO_X11_TEXT
+    return texts.get(cfg.get("LANGUAGE") if isinstance(cfg, dict) else "en", texts["en"])
+
+
+def write_whole(path, text):
+    """Write a small state file so a reader never sees it half written (a temporary file, then a rename)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")  # Unique even for two writes in one process.
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def screen_refusal(code, err):
+    """Which screen problem ask_popup_gtk.py refused with (exit 3 and its own words): "xwayland", "display" or ""."""
+    if code != 3:
+        return ""
+    if "needs XWayland" in err:
+        return "xwayland"
+    if "WAYLAND_DISPLAY are missing" in err:
+        return "display"
+    return ""
+
+
+def note_screen(state):
+    """Record for the panel whether the Linux window could show (SCREEN_STATE)."""
+    try:
+        write_whole(ask_config.LIVE / SCREEN_STATE, state)
+    except OSError as exc:
+        log(f"screen state {exc!r}")
 
 
 def board_resend():
@@ -127,14 +200,110 @@ def board_answer():
     return got
 
 
+def own_file(path):
+    """POSIX: open path in the shared temp folder for appending only if it is our own regular file (or new).
+    Another account could leave a FIFO (open would wait forever), a symlink or its own file at this fixed name.
+    Returns a file descriptor, or None."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid():
+            return fd
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def own_entry(path):
+    """POSIX: path is our own regular file, not a symlink or another account's entry (Windows: True)."""
+    if os.name == "nt":
+        return True
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+
+
+@contextmanager
+def log_lock():
+    """One lock for every log writer: this hook, the Windows popups (ask_popup_log.ps1) and other hooks.
+    Yields False when the lock can't be had in 2 s; the line is then dropped rather than risk a race."""
+    if sys.platform == "win32":
+        k = ctypes.windll.kernel32
+        k.CreateMutexW.restype = ctypes.c_void_p
+        handle = k.CreateMutexW(None, False, "Local\\AskMePopupLog_v1")
+        if not handle:
+            yield False
+            return
+        try:
+            got = k.WaitForSingleObject(ctypes.c_void_p(handle), 2000) in (0, 0x80)  # Signaled or abandoned.
+            try:
+                yield got
+            finally:
+                if got:
+                    k.ReleaseMutex(ctypes.c_void_p(handle))
+        finally:
+            k.CloseHandle(ctypes.c_void_p(handle))
+        return
+    import fcntl
+    fd = own_file(LOG + ".lock")
+    if fd is None:
+        yield False
+        return
+    with os.fdopen(fd, "a") as lock:
+        until = time.monotonic() + 2  # Same limit as the Windows mutex: never hold up a popup for a log line.
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > until:
+                    yield False
+                    return
+                time.sleep(.02)
+        try:
+            yield True
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+LOG_LINE_MAX = 4096  # Bytes; a longer message (an error text from a command, say) is cut.
+
+
 def log(m):
     try:
-        if os.path.getsize(LOG) > LOG_MAX:
-            os.replace(LOG, LOG + ".1")
-    except OSError:
-        pass  # No log yet, or the popup window has it open.
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(time.strftime("%H:%M:%S") + " hook " + m + "\n")
+        text = (time.strftime("%H:%M:%S") + " hook " + str(m)).replace("\r", " ").replace("\n", " ")
+        line = text.encode("utf-8", "replace")[:LOG_LINE_MAX].decode("utf-8", "ignore").encode("utf-8")
+        line += os.linesep.encode()
+        with log_lock() as locked:
+            if not locked:
+                return
+            try:
+                size = os.path.getsize(LOG)
+            except OSError:
+                size = 0  # No log yet.
+            if size and size + len(line) > LOG_MAX:
+                if not own_entry(LOG) or (os.path.lexists(LOG + ".1") and not own_entry(LOG + ".1")):
+                    return  # Another account's entry at the shared name: never move it or over it.
+                try:
+                    os.replace(LOG, LOG + ".1")
+                except OSError:
+                    return  # Can't make room: drop the line so the two files never pass twice the limit.
+            if os.name == "nt":
+                with open(LOG, "ab") as f:
+                    f.write(line)
+            else:
+                fd = own_file(LOG)
+                if fd is not None:
+                    with os.fdopen(fd, "ab") as f:
+                        f.write(line)
+    except Exception:
+        pass  # A log line must never stop the hook or the popup.
 
 
 def idle_sec():
@@ -427,6 +596,8 @@ def ui_spec(spec):
 
 
 def run_ui(spec, session=None, live_id=None):
+    global no_x11
+    no_x11 = ""  # Each window says for itself: the settings window opens test popups again after one refused.
     deadline = time.monotonic() + spec["wait_sec"] + 60
     with ExitStack() as cleanup, tempfile.TemporaryDirectory(prefix="claude_ask_") as directory:
         if live_id:
@@ -446,6 +617,10 @@ def run_ui(spec, session=None, live_id=None):
             uspec["fold"] = str(live.path(live_id, "min"))
             uspec["unfold"] = str(live.path(live_id, "open"))
             uspec["place"] = str(live.path(live_id, "place"))
+        if sys.platform == "linux":
+            # The GTK window writes "ok" here once its page shows: then there is a screen after all, and the panel's
+            # "no screen" warning (worker/main.mjs) goes away.
+            uspec["screen_state"] = str(ask_config.LIVE / SCREEN_STATE)
         sp.write_text(json.dumps(uspec, ensure_ascii=False), encoding="utf-8")
         uis = [UI]
         if os.name != "nt":
@@ -521,8 +696,12 @@ def run_ui(spec, session=None, live_id=None):
                             process.kill()  # Uses the original process handle, never a recorded PID.
                             process.wait()
                 errors.seek(0)
-                log(f"{mode} ui {Path(ui).name} exit={process.returncode} out={op.exists()} "
-                    f"err={errors.read(300).decode('utf-8', 'replace')!r}")
+                err = errors.read().decode('utf-8', 'replace')
+                log(f"{mode} ui {Path(ui).name} exit={process.returncode} out={op.exists()} err={err[:300]!r}")
+                refused = screen_refusal(process.returncode, err)
+                if refused:
+                    no_x11 = refused
+                    note_screen(no_x11)
             if op.exists():
                 got = json.loads(op.read_text(encoding="utf-8-sig"))
                 if protected or live_id and live.path(live_id, "hold").exists():
@@ -589,6 +768,19 @@ def save_late_answer(spec, got):
         return ""
 
 
+def away_supported():
+    """Whether the popup can tell you're away. XWayland on Linux has no XScreenSaver extension, so there it can't,
+    and the popup neither closes for it nor says it will."""
+    if sys.platform != "linux":
+        return True
+    try:
+        from ask_popup_gtk import X11Idle
+        X11Idle().close()
+        return True
+    except (ImportError, RuntimeError, OSError):
+        return False
+
+
 def popup_spec(cfg, spec, who, color, away=True):
     """Everything the popup window needs besides the question itself."""
     labels = ask_config.LABELS[cfg["LANGUAGE"]]
@@ -598,7 +790,7 @@ def popup_spec(cfg, spec, who, color, away=True):
     return {
         "title": f"{who} · {labels['question']}", "who": who, "color": color,
         "labels": labels, "language": cfg["LANGUAGE"], "wait_sec": cfg["WAIT_SEC"],
-        "away_sec": cfg["AWAY_SEC"] if away else 0, "focus_app": focus,
+        "away_sec": cfg["AWAY_SEC"] if away and cfg["AWAY_SEC"] and away_supported() else 0, "focus_app": focus,
         "attach_dir": str(ask_config.attach_path(cfg["ATTACH_DIR"])), **spec,
     }
 
@@ -609,11 +801,14 @@ def show(spec, session, away=True):
         log(f"{mode} skipped after inactivity")
         board_put(spec, False)
         return None
-    if front_exe() in {name.casefold() for name in config["SKIP_FRONT"]}:
+    front = front_exe()
+    if front in {name.casefold() for name in config["SKIP_FRONT"]}:
         log(f"{mode} skipped in configured foreground app")
         board_put(spec, False)
         return None
-    chat = data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
+    if config["SKIP_FRONT"]:
+        log(f"{mode} showing, foreground app: {front or 'unknown'}")
+    chat =data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
     terminal = data.get("terminal") or ""
     spec = popup_spec(config, spec, data.get("who") or project_name(), asker_color(), away)
     board_put(spec, not spec.get("view"))
@@ -666,6 +861,8 @@ def test_popup(raw, language):
                     {"label": text["test_b"], "description": text["test_b_desc"]}]}]},
         "Ask Me", "#ffd23f", away=False)
     got = run_ui(spec) or {}
+    if no_x11:
+        return no_x11_notice(once=False)
     if got.get("skip"):
         return text["test_skip"].format(app=spec["focus_app"]) if spec["focus_app"] else text["test_skip_none"]
     if got.get("answers"):
@@ -690,7 +887,8 @@ def settings_action(got, claude_settings):
             kind, line, detail = ask_settings.change_hooks(claude_settings, action == "install", language)
             return False, {**state, "notice": {"kind": kind, "text": line, "detail": detail}}
         if action == "test":
-            return False, {**state, "notice": {"kind": "ok", "text": test_popup(raw, language)}}
+            line = test_popup(raw, language)
+            return False, {**state, "notice": {"kind": "error" if no_x11 else "ok", "text": line}}
     except ask_config.SettingError as error:
         text = ask_settings.TEXT[language]
         return False, {**state, "errors": error.errors,
@@ -825,6 +1023,8 @@ def handle(session_id):
                     "permissionDecisionReason": "The user answered in Ask Me.",
                     "updatedInput": {**ti, "answers": answers},
                 }}, ensure_ascii=False))
+            elif no_x11_notice():
+                sys.stdout.write(json.dumps({"systemMessage": no_x11_notice(once=False)}, ensure_ascii=False))
             return 0
 
         if mode == "ask":
@@ -849,6 +1049,8 @@ def handle(session_id):
         got = show({"mode": "text", "text": shown}, session, away=False) or {}
         answer = got.get("answer")
         if not answer:
+            if no_x11_notice():
+                sys.stdout.write(json.dumps({"systemMessage": no_x11_notice(once=False)}, ensure_ascii=False))
             return 0
         channel = "보드" if got.get("_board") else "팝업"
         quote = "\n".join("> " + line for line in str(answer).splitlines())

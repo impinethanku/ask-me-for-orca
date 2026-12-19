@@ -1,6 +1,7 @@
 """Placement and live-slot regression tests. No popup is shown."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +19,51 @@ def ps(script):
     return subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                            f". '{PLACE}'\n{script}"], capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=35)
+
+
+def end_webviews(folder, timeout=10):
+    """Close the WebView2 processes that use a profile under folder, before folder is deleted.
+    WebView2 outlives powershell.exe, and if its profile is gone it shows an error window on screen."""
+    probe = ("$f = $env:ASK_TEST_WV_FOLDER.TrimEnd('\\') + '\\'; "
+             "@(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
+             "Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($f, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | "
+             "ForEach-Object { $_.ProcessId }) -join ' '")
+    env = {**os.environ, "ASK_TEST_WV_FOLDER": str(Path(folder).resolve())}
+
+    def alive():
+        out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", probe], capture_output=True, text=True,
+                             env=env, timeout=30, creationflags=0x08000000).stdout
+        return [int(p) for p in out.split()]
+
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        if not alive():
+            return
+        time.sleep(.5)
+    left = alive()
+    for pid in left:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=0x08000000)
+    time.sleep(1)
+    still = alive()
+    if still:
+        raise AssertionError(f"WebView2 processes still use the test profile: {still}")
+
+
+def end_tree(proc):
+    """Kill a popup and every process it started (WebView2 included) while the popup still runs.
+    Once it has exited its tree can't be found; in these tests its only children are WebView2 processes
+    (no link is opened), and end_webviews() closes those by their profile folder."""
+    if proc.poll() is None:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=0x08000000)
+
+
+def setUpModule():
+    """The WebView2 files are no longer in the repository: Orca's plugin downloads them into its app copy.
+    Borrow that copy's files so the real window can open here."""
+    here = Path(ask_popup.HERE, "wv2")
+    installed = Path(os.environ.get("ASK_POPUP_HOME") or Path.home() / ".ask-popup-orca", "app", "wv2")
+    if not (here / "WebView2Loader.dll").is_file() and installed.is_dir():
+        shutil.copytree(installed, here, dirs_exist_ok=True)
 
 
 @unittest.skipUnless(os.name == "nt", "Windows PowerShell placement")
@@ -78,6 +124,7 @@ class PopupPlaceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.split(), ["first=1,140", "grown=1,100"])
 
+    @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
     def test_fallback_window_does_not_cover_another_question(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             Path(tmp, "taken.place").write_text(json.dumps({"Top": 400, "Bottom": 1000, "Pid": os.getpid(), "Test": True}), encoding="utf-8")
@@ -133,6 +180,7 @@ class PopupPlaceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.split(), ["full", "icon=190", "folded=True"])
 
+    @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
     def test_unfolded_popup_stays_open_after_size_message(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             taken = Path(tmp, "taken.place")
@@ -174,8 +222,7 @@ class PopupPlaceTests(unittest.TestCase):
                     except (OSError, ValueError, KeyError):
                         pass
                     time.sleep(0.02)
-                if proc.poll() is None:
-                    proc.kill()
+                end_tree(proc)
                 _, err = proc.communicate(timeout=5)
                 self.assertEqual(proc.returncode, 0, err.decode(errors="replace"))
                 self.assertTrue(out.exists(), f"Popup did not complete: {seen}")
@@ -186,11 +233,12 @@ class PopupPlaceTests(unittest.TestCase):
                 self.assertIn((False, 650, 1000, 350), seen, seen)
                 self.assertFalse(own.exists(), "The closed popup kept its reservation")
             finally:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.communicate()
+                end_tree(proc)
+                proc.communicate()
+                end_webviews(tmp)
                 time.sleep(0.5)  # WebView2 children release the temporary profile after the host exits.
 
+    @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
     def test_fallback_test_window_records_its_offscreen_slot(self):
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp, "window.place")

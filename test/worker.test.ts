@@ -292,6 +292,50 @@ test('WebView2 files that could not be downloaded are reported', { ...windows, t
   }
 })
 
+test('the Linux panel warning follows how the last popup window went', { skip: process.platform !== 'linux' && 'Linux only', timeout: 30000 }, async () => {
+  const display = process.env.DISPLAY
+  const wayland = process.env.WAYLAND_DISPLAY
+  const state = join(app, 'live', '.screen_state')
+  let worker: any
+  try {
+    delete process.env.DISPLAY // Orca starts plugin workers without one; the hooks may still find a screen.
+    delete process.env.WAYLAND_DISPLAY
+    const bare = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      // No screen at all: the start says so, not "install XWayland".
+      await until(async () => (((await bare.request('state')) as any).warning as string).includes('DISPLAY'))
+    } finally {
+      await bare.deactivate()
+    }
+    process.env.WAYLAND_DISPLAY = 'wayland-test'
+    worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    const warning = async () => ((await worker.request('state')) as any).warning as string
+    await until(async () => (await warning()).includes('XWayland')) // Not known yet: the worker has no DISPLAY.
+    assert.equal(await exists(state), false) // A plugin start forgets the last window.
+    await writeFile(state, 'ok') // A GTK window showed.
+    await until(async () => (await warning()) === '')
+    await writeFile(state, 'display') // Then one found no screen at all.
+    await until(async () => (await warning()).includes('DISPLAY'))
+    await writeFile(state, 'xwayland')
+    await until(async () => (await warning()).includes('XWayland'))
+    // A popup open right now wins over what the file says (after a plugin start it is gone, or another window wrote last).
+    const entry = join(app, 'live', 'screen_test.json')
+    await writeFile(entry, JSON.stringify({ pid: process.pid, question: 'q' }))
+    try {
+      await until(async () => (await warning()) === '')
+    } finally {
+      await rm(entry, { force: true })
+    }
+  } finally {
+    await worker?.deactivate()
+    await rm(state, { force: true })
+    if (display === undefined) delete process.env.DISPLAY
+    else process.env.DISPLAY = display
+    if (wayland === undefined) delete process.env.WAYLAND_DISPLAY
+    else process.env.WAYLAND_DISPLAY = wayland
+  }
+})
+
 test('unzip reads stored and deflated entries and skips the rest', { timeout: 20000 }, async () => {
   const zip = join(dir, 't.zip')
   const made = spawn('python', ['-c', `import zipfile, sys

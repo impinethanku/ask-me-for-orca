@@ -18,6 +18,7 @@ TYPE = 'var m=document.querySelector(".memo");m.value="%s";m.dispatchEvent(new E
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS window")
+@unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "macOS window, headless run")
 class MacPopupTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
