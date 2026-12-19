@@ -82,6 +82,17 @@ def write_whole(path, text):
             pass
 
 
+def screen_refusal(code, err):
+    """Which screen problem ask_popup_gtk.py refused with (exit 3 and its own words): "xwayland", "display" or ""."""
+    if code != 3:
+        return ""
+    if "needs XWayland" in err:
+        return "xwayland"
+    if "WAYLAND_DISPLAY are missing" in err:
+        return "display"
+    return ""
+
+
 def note_screen(state):
     """Record for the panel whether the Linux window could show (SCREEN_STATE)."""
     try:
@@ -687,8 +698,9 @@ def run_ui(spec, session=None, live_id=None):
                 errors.seek(0)
                 err = errors.read().decode('utf-8', 'replace')
                 log(f"{mode} ui {Path(ui).name} exit={process.returncode} out={op.exists()} err={err[:300]!r}")
-                if process.returncode == 3 and ("needs XWayland" in err or "WAYLAND_DISPLAY are missing" in err):
-                    no_x11 = "xwayland" if "needs XWayland" in err else "display"
+                refused = screen_refusal(process.returncode, err)
+                if refused:
+                    no_x11 = refused
                     note_screen(no_x11)
             if op.exists():
                 got = json.loads(op.read_text(encoding="utf-8-sig"))

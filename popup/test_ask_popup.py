@@ -752,6 +752,14 @@ class NoXWaylandNoticeTests(unittest.TestCase):
             ask_popup.note_screen("ok")
             self.assertTrue((ask_config.LIVE / ask_popup.NO_X11_MARK).exists())
 
+    def test_screen_refusal_maps_each_message(self):
+        xw = "ask_popup_gtk: needs XWayland: this Wayland session has no X11"
+        no = "ask_popup_gtk: DISPLAY and WAYLAND_DISPLAY are missing"
+        self.assertEqual(ask_popup.screen_refusal(3, xw), "xwayland")
+        self.assertEqual(ask_popup.screen_refusal(3, no), "display")
+        self.assertEqual(ask_popup.screen_refusal(1, xw), "")
+        self.assertEqual(ask_popup.screen_refusal(3, "Gtk-WARNING: something else"), "")
+
     def test_hook_matches_the_window_s_own_refusal_messages(self):
         # run_ui tells the two refusals apart by these words in ask_popup_gtk.py's stderr.
         source = (Path(ask_popup.__file__).parent / "ask_popup_gtk.py").read_text(encoding="utf-8")

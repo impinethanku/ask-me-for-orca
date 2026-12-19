@@ -29,6 +29,7 @@
  "test_ask_popup.LogTests.test_log_does_not_grow_without_end",
  "test_ask_popup.NoXWaylandNoticeTests.test_each_installed_copy_tells_its_own_first_time",
  "test_ask_popup.NoXWaylandNoticeTests.test_hook_matches_the_window_s_own_refusal_messages",
+ "test_ask_popup.NoXWaylandNoticeTests.test_screen_refusal_maps_each_message",
  "test_ask_popup.NoXWaylandNoticeTests.test_no_screen_at_all_says_so_not_xwayland",
  "test_ask_popup.NoXWaylandNoticeTests.test_once_until_the_plugin_starts_again",
  "test_ask_popup.NoXWaylandNoticeTests.test_questions_at_the_same_moment_tell_once",
