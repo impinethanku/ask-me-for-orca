@@ -93,7 +93,7 @@ def write_whole(path, text):
             pass
 
 
-def screen_refusal(code, err):
+def screen_refusal(code, err, env=None):
     """Which screen problem ask_popup_gtk.py refused with (exit 3 and its own words): "xwayland", "display" or ""."""
     if code != 3:
         return ""
@@ -101,6 +101,9 @@ def screen_refusal(code, err):
         return "xwayland"
     if "WAYLAND_DISPLAY are missing" in err:
         return "display"
+    if "GTK cannot open the display" in err and (os.environ if env is None else env).get("WAYLAND_DISPLAY"):
+        # DISPLAY is still set but nothing answers on it: under Wayland that is XWayland gone (crashed or stopped).
+        return "xwayland"
     return ""
 
 
@@ -125,7 +128,8 @@ def screen_after(refused):
         x11_lost = before == "ok"
         note_screen(refused)
     elif before == "ok":
-        # Only a window that showed removes the mark, never a refusal, so refusals at the same moment still tell once.
+        # A window whose page showed, or one that ended another way after it (crash, time limit), removes the mark.
+        # A refusal never does, so refusals at the same moment still tell once.
         try:
             (ask_config.LIVE / NO_X11_MARK).unlink(missing_ok=True)
         except OSError as exc:
