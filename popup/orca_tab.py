@@ -144,18 +144,24 @@ def usable(chat):
     return "" if not chat or chat.startswith(GROUP_CHAT) else chat
 
 
+def shown_chat(folder=None):
+    """The chat open now in the profile Orca uses, or "" when the open tab is not a chat or that can't be known."""
+    db = state_db(folder)
+    return open_chat(db) if db else ""
+
+
 def showing(chat, folder=None):
     """The chat is the tab open now in the profile Orca uses. False when that can't be known."""
     chat = usable(chat)
-    if not chat:
-        return False
-    db = state_db(folder)
-    return bool(db) and open_chat(db) == chat
+    return bool(chat) and shown_chat(folder) == chat
 
 
 class Watch:
     """Says when the user has come back to the chat that asked: it is the open tab and Orca is the front window,
-    for DWELL_SEC, so passing through it on the way to another chat doesn't count. A popup can stay folded for hours,
+    for DWELL_SEC, so passing through it on the way to another chat doesn't count. Only coming back counts: the user
+    has to have been seen elsewhere first, in another app or on another chat in Orca. A chat already open when the
+    popup appeared doesn't close it, and "not known" (the front window or the record couldn't be read) is not
+    elsewhere. A popup can stay folded for hours,
     so the record is read only when its files change (at most every READ_GAP_SEC) or, on Windows, when Orca comes to
     the front; nothing is read on Windows while Orca is behind. On macOS and Linux the front window is asked only
     while the chat was found open: going back to a chat already open changes nothing in the record."""
@@ -166,6 +172,7 @@ class Watch:
         self.since = None
         self.away = None  # When Orca was last found behind with the chat open (macOS and Linux).
         self.front = False  # Orca was in front at the last ask (Windows).
+        self.left = False  # The user was seen elsewhere since the popup appeared: another app, or another chat.
         self.read, self.read_at, self.open = object(), float("-inf"), False  # Files when last read, when, result.
 
     def back(self, now=None):
@@ -188,23 +195,29 @@ class Watch:
             front = self.in_front()
             came, self.front = front and not self.front, front
             if not front:
-                return self.behind(now)
+                return self.behind(now, front)
         files = stamp(self.folder)
         if came or files != self.read and now - self.read_at >= READ_GAP_SEC:
-            self.read, self.read_at, self.open = files, now, showing(self.chat, self.folder)
+            shown = shown_chat(self.folder)
+            self.read, self.read_at, self.open = files, now, shown == self.chat
+            self.left = self.left or bool(shown) and not self.open  # Another chat is open in Orca.
         if not self.open:
             self.since = self.away = None
             return False
-        if not FRONT_FIRST and not self.in_front():
-            return self.behind(now)
+        if not FRONT_FIRST:
+            front = self.in_front()
+            if not front:
+                return self.behind(now, front)
         self.away = None
         if files != self.read:
             return False  # Orca wrote since the last read: the chat may be gone, so wait for the next read.
         if self.since is None:
             self.since = now
-        return now - self.since >= DWELL_SEC
+        return self.left and now - self.since >= DWELL_SEC
 
-    def behind(self, now):
+    def behind(self, now, front=False):
+        """front is what in_front gave: False when another app is surely in front, None when that can't be told."""
+        self.left = self.left or front is False
         self.since = None
         if FRONT_FIRST:
             self.due = now + BEHIND_SEC

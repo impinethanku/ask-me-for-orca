@@ -586,6 +586,12 @@ def orca_in_front(front=None):
     return re.sub(r"(?i)\.exe$", "", front_exe() if front is None else front) == "orca"
 
 
+def orca_front_known():
+    """orca_in_front(), or None when the front window can't be told: not knowing is not having been in another app."""
+    front = front_exe()
+    return orca_in_front(front) if front else None
+
+
 def other_chat_open(front, chat):
     """Orca is in front with a chat open that is surely not the one that asked, and the switch (ORCA_OTHER_CHATS) says
     to ask then. This alone decides while Orca is in front; Orca is never on the app list (ask_config.without_orca).
@@ -702,8 +708,9 @@ def run_ui(spec, session=None, live_id=None):
         protected = False
         closed_at = None
         # The user came back to Orca and opened the chat that asked: the popup closes as for "Answer in the app",
-        # unless an answer was started in it. Only popups from a chat; never settings or the preview.
-        back = orca_tab.Watch(spec.get("chat_id"), orca_in_front) if session and live_id and spec.get("chat_id") else None
+        # unless an answer was started in it. Coming back, not being there already (orca_tab.Watch). Only popups
+        # from a chat; never settings or the preview.
+        back = orca_tab.Watch(spec.get("chat_id"), orca_front_known) if session and live_id and spec.get("chat_id") else None
 
         def should_close():
             nonlocal protected, closed_at

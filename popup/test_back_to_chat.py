@@ -236,10 +236,10 @@ class WatchTests(unittest.TestCase):
         self.asked = 0
         self.reads = 0
 
-        def showing(chat, folder=None):
+        def shown_chat(folder=None):  # The chat that asked, or another chat; "unknown" when that can't be read.
             self.reads += 1
-            return self.open and chat == "chat-a"
-        for name, value in (("showing", showing), ("stamp", lambda folder=None: self.open), ("FRONT_FIRST", False)):
+            return "chat-a" if self.open is True else "chat-b" if self.open is False else ""
+        for name, value in (("shown_chat", shown_chat), ("stamp", lambda folder=None: self.open), ("FRONT_FIRST", False)):
             p = patch.object(orca_tab, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -260,15 +260,18 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(watch.back(1.2 + orca_tab.DWELL_SEC))
 
     def test_closes_within_a_second_of_staying(self):
+        self.open = False  # On another chat when the popup appears, then on to the chat that asked.
         watch = orca_tab.Watch("chat-a", self.in_front)
-        now, closed = 0.0, None
-        while closed is None and now < 5:
+        self.assertFalse(watch.back(0.0))
+        self.open = True
+        now, closed = 1.0, None
+        while closed is None and now < 6:
             if watch.back(now):
                 closed = now
             now = round(now + 0.1, 3)  # run_ui's loop.
         self.assertIsNotNone(closed)
-        self.assertGreaterEqual(closed, orca_tab.DWELL_SEC)
-        self.assertLessEqual(closed, orca_tab.DWELL_SEC + orca_tab.CHECK_SEC + 0.1)
+        self.assertGreaterEqual(closed - 1.0, orca_tab.DWELL_SEC)
+        self.assertLessEqual(closed - 1.0, orca_tab.DWELL_SEC + orca_tab.CHECK_SEC + 0.1)
 
     def test_orca_behind_does_not_close_and_is_asked_less_often(self):
         self.front = False
@@ -322,24 +325,62 @@ class WatchTests(unittest.TestCase):
     def test_a_record_still_being_written_is_read_again_before_closing(self):
         changes = iter(range(10 ** 6))
         with patch.object(orca_tab, "stamp", lambda folder=None: next(changes)):  # Orca writes all the time.
+            self.open = False
             watch = orca_tab.Watch("chat-a", self.in_front)
-            now, closed = 0.0, None
-            while closed is None and now < 5:
+            self.assertFalse(watch.back(0.0))
+            self.open = True
+            now, closed = 1.0, None
+            while closed is None and now < 6:
                 if watch.back(now):
                     closed = now
                 now = round(now + 0.1, 3)
         self.assertIsNotNone(closed)  # A record that never rests still lets the popup close.
-        self.assertLessEqual(closed, orca_tab.DWELL_SEC + orca_tab.READ_GAP_SEC + orca_tab.CHECK_SEC)
+        self.assertLessEqual(closed - 1.0, orca_tab.DWELL_SEC + orca_tab.READ_GAP_SEC + orca_tab.CHECK_SEC)
+
+    def test_a_chat_already_open_closes_only_after_coming_back(self):
+        """The popup appears with Orca in front on the chat that asked: being there already is not coming back."""
+        for windows in (False, True):
+            with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):
+                self.open, self.front, self.reads = True, True, 0
+                watch = orca_tab.Watch("chat-a", self.in_front)
+                for step in range(50):
+                    self.assertFalse(watch.back(step / 10))
+                reads = self.reads
+                self.front = False  # Another app.
+                for step in range(50, 80):
+                    self.assertFalse(watch.back(step / 10))
+                self.front = True
+                closed = next((step / 10 for step in range(80, 140) if watch.back(step / 10)), None)
+                self.assertIsNotNone(closed)
+                self.assertLessEqual(closed - 8.0, orca_tab.BEHIND_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC)
+                self.assertLessEqual(self.reads - reads, 1)  # No more reads than before.
+
+    def test_not_knowing_is_not_having_been_elsewhere(self):
+        for windows in (False, True):
+            with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):
+                self.open, self.front = True, None  # The front window can't be told.
+                watch = orca_tab.Watch("chat-a", self.in_front)
+                for step in range(30):
+                    self.assertFalse(watch.back(step / 10))
+                self.front = True
+                for step in range(30, 60):
+                    self.assertFalse(watch.back(step / 10))
+                self.open = None  # The record can't be read, then shows the chat again.
+                for step in range(60, 80):
+                    self.assertFalse(watch.back(step / 10))
+                self.open = True
+                for step in range(80, 110):
+                    self.assertFalse(watch.back(step / 10))
 
     def test_a_problem_while_watching_keeps_the_popup(self):
         def broken(*args):
             raise TypeError("unhashable type: 'dict'")
-        with patch.object(orca_tab, "showing", broken):
+        with patch.object(orca_tab, "shown_chat", broken):
             self.assertFalse(orca_tab.Watch("chat-a", self.in_front).back(1.0))
         self.assertFalse(orca_tab.Watch("chat-a", broken).back(1.0))
 
     def test_no_chat_reads_nothing(self):
-        with patch.object(orca_tab, "showing", side_effect=AssertionError("read")):
+        with patch.object(orca_tab, "shown_chat", side_effect=AssertionError("read")):
             for chat in ("", None, "bot-group-member-x"):
                 self.assertFalse(orca_tab.Watch(chat, self.in_front).back(1.0))
 
@@ -577,6 +618,13 @@ class PopupTests(unittest.TestCase):
             {"id": "group-1", "activeTabId": orca_tab.TAB + "chat-elsewhere"}],
             key("unifiedTabs", REPO): [tab("chat-elsewhere")]})  # Another workspace in front.
         self.assert_stays("ask", self.OTHER)
+
+    def test_a_chat_already_open_does_not_close(self):
+        """Orca's front window couldn't be told as the popup appeared, then Orca is in front on the chat that asked:
+        the user was never seen elsewhere, so this is not coming back."""
+        make_record(self.orca, "chat-a")
+        self.elsewhere = ""
+        self.assert_stays("pre", self.PRE, come_back=True)
 
     def test_orca_behind_does_not_close(self):
         make_record(self.orca, "chat-a")
