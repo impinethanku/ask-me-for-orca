@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -19,12 +20,14 @@ from urllib.parse import unquote, urlparse
 
 EXIT_UNAVAILABLE = 3
 NEEDS_XWAYLAND = "needs XWayland: Ask Me shows its window through X11 on Linux"
-BRIDGE = """(function () {
+# Only the top page gets the bridge and its key. A visual's iframe (sandbox without allow-same-origin) can still call
+# webkit.messageHandlers.askMe itself, but it can't read the top page's script, so its messages lack the key and do nothing.
+BRIDGE = """(function (key) {
   var listeners = [];
   window.chrome = window.chrome || {};
   window.chrome.webview = {
     postMessage: function (message) {
-      window.webkit.messageHandlers.askMe.postMessage(String(message));
+      window.webkit.messageHandlers.askMe.postMessage(key + String(message));
     },
     addEventListener: function (name, listener) {
       if (name === 'message') listeners.push(listener);
@@ -33,7 +36,7 @@ BRIDGE = """(function () {
   window.__askMeReceive = function (message) {
     listeners.forEach(function (listener) { listener({data: message}); });
   };
-})();"""
+})(KEY);"""
 IMAGE = re.compile(r"^data:image/(png|jpeg|jpg|gif|bmp|webp);base64,(.+)$", re.S)
 
 
@@ -298,6 +301,8 @@ class Popup:
         self.ready = False
         self.draft = {}
         self.draft_images = []
+        self.key = secrets.token_hex(16)  # Sent with each page message; see BRIDGE.
+        self.stray = False
         self.restore_images = None
         self.closed = False
         self.folded = False
@@ -338,7 +343,7 @@ class Popup:
         self.manager.register_script_message_handler("askMe")
         self.manager.connect("script-message-received::askMe", self.on_message)
         script = self.WebKit2.UserScript.new(
-            BRIDGE, self.WebKit2.UserContentInjectedFrames.ALL_FRAMES,
+            BRIDGE.replace("KEY", json.dumps(self.key)), self.WebKit2.UserContentInjectedFrames.TOP_FRAME,
             self.WebKit2.UserScriptInjectionTime.START, None, None)
         self.manager.add_script(script)
         # GTK's scrollbar lies over the page, so the room the page leaves for one would be missing from the margin.
@@ -772,7 +777,13 @@ class Popup:
     def on_message(self, manager, javascript_result):
         try:
             raw = javascript_result.get_js_value().to_string()
-            msg = json.loads(raw)
+            if not secrets.compare_digest(raw[:len(self.key)].encode("utf-8"), self.key.encode("utf-8")):
+                # From a frame without the key, such as a visual's iframe: nothing happens. Said once so a loop can't fill stderr.
+                if not self.stray:
+                    self.stray = True
+                    print("Ask Me GTK: ignored a message from a frame other than the popup page", file=sys.stderr)
+                return
+            msg = json.loads(raw[len(self.key):])
             action = msg.get("type")
             if action == "size":
                 self.page_shown()

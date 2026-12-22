@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import zlib
 import struct
 
@@ -464,6 +465,47 @@ class GTKPopupTests(GTKHelpers, unittest.TestCase):
         self.assertIn("https://example.com/ask-me", (self.root / "opened.txt").read_text())
         self.key("Escape")
         self.assertEqual(self.result(proc, output), {"closed": True})
+
+    def visual_popup(self, script):
+        """A popup whose question holds a visual (an iframe) that runs script; the fake opener logs any open."""
+        self.opener = self.root / "fake-open"
+        self.opener.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$ASK_POPUP_OPEN_LOG"\n', encoding="utf-8")
+        self.opener.chmod(0o700)
+        (self.root / "vis.html").write_text(
+            '<body style="margin:0;background:#2a6"><div id="d">visual</div><script>' + script + '</script></body>',
+            encoding="utf-8")
+        with unittest.mock.patch.dict(os.environ, {"ORCA_CHAT_SCRATCH_DIR": str(self.root)}):
+            return self.popup(text='그림:\n\n::orca-visual{file="vis.html" title="그림"}')
+
+    def assert_visual_did_nothing(self, proc, window, output):
+        # Long enough for the iframe's script to run; the popup must still be open and nothing opened.
+        time.sleep(2)
+        self.assertIsNone(proc.poll(), "A message from the iframe ended the popup")
+        self.assertFalse((self.root / "opened.txt").exists(), "A message from the iframe opened a link")
+        self.click(window, 573, 26)
+        stdout, stderr = proc.communicate(timeout=12)
+        self.assertEqual(proc.returncode, 0, stderr.decode("utf-8", "replace")[-1000:])
+        self.assertEqual(json.loads(output.read_text(encoding="utf-8")), {"closed": True})
+        # The line shows the iframe's script did run (the visual still works) and its message was dropped.
+        self.assertIn("ignored a message from a frame other than the popup page", stderr.decode("utf-8", "replace"))
+
+    IFRAME_ASKS = ('[{type:"send",answer:"from iframe"},{type:"skip"},{type:"close"},'
+                   '{type:"open",target:"https://example.com/from-iframe"},{type:"fold"},{type:"size",h:900}]')
+
+    def test_iframe_cannot_answer_through_bridge(self):
+        # The page's own way to talk to the popup. Without the bridge in the iframe, the probe after it shows the script ran.
+        proc, window, output = self.visual_popup(
+            "var asks = " + self.IFRAME_ASKS + ";"
+            "asks.forEach(function (a) { try { window.chrome.webview.postMessage(JSON.stringify(a)); } catch (e) {} });"
+            "window.webkit.messageHandlers.askMe.postMessage('probe');")
+        self.assert_visual_did_nothing(proc, window, output)
+
+    def test_iframe_cannot_answer_by_calling_the_handler(self):
+        # Straight to WebKit's handler, without the bridge; also with a guessed key and in the page's message shape.
+        proc, window, output = self.visual_popup(
+            "var h = window.webkit.messageHandlers.askMe, asks = " + self.IFRAME_ASKS + ";"
+            "asks.forEach(function (a) { var m = JSON.stringify(a); h.postMessage(m); h.postMessage('0'.repeat(32) + m); });")
+        self.assert_visual_did_nothing(proc, window, output)
 
     def test_real_clipboard_image_attachment(self):
         image = self.root / "image.png"

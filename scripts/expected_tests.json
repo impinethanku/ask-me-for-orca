@@ -77,6 +77,8 @@
  "test_ask_popup_gtk.GTKPopupTests.test_idle_closes_without_draft",
  "test_ask_popup_gtk.GTKPopupTests.test_idle_keeps_active_draft",
  "test_ask_popup_gtk.GTKPopupTests.test_idle_zero_disables_auto_close",
+ "test_ask_popup_gtk.GTKPopupTests.test_iframe_cannot_answer_by_calling_the_handler",
+ "test_ask_popup_gtk.GTKPopupTests.test_iframe_cannot_answer_through_bridge",
  "test_ask_popup_gtk.GTKPopupTests.test_limited_workarea_uses_another_column",
  "test_ask_popup_gtk.GTKPopupTests.test_multi_choice_mouse_send",
  "test_ask_popup_gtk.GTKPopupTests.test_no_display_and_check",

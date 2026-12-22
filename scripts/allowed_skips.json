@@ -56,6 +56,14 @@
   "windows": "The GTK popup is the Linux window",
   "mac": "The GTK popup is the Linux window"
  },
+ "test_ask_popup_gtk.GTKPopupTests.test_iframe_cannot_answer_by_calling_the_handler": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
+ "test_ask_popup_gtk.GTKPopupTests.test_iframe_cannot_answer_through_bridge": {
+  "windows": "The GTK popup is the Linux window",
+  "mac": "The GTK popup is the Linux window"
+ },
  "test_ask_popup_gtk.GTKPopupTests.test_limited_workarea_uses_another_column": {
   "windows": "The GTK popup is the Linux window",
   "mac": "The GTK popup is the Linux window"
