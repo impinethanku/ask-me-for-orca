@@ -488,14 +488,16 @@ export default async function activate(orca) {
         return publish()
       }, (error) => orca.log(`WebView2: ${error.message}`))
     }
-    // init saves the settings it takes from an older copy and returns them only once, so they wait in PENDING
-    // until Orca has them all: turned off or ended before then, the next start gives Orca the rest. A value
-    // that is no longer what Orca had before (changed in Orca's settings since) is not overwritten, and so
-    // comes into the file with applySettings. Turned off before Orca's values were noted, they are not known:
-    // Orca's settings.get fills in the default from orca-plugin.json for each value never saved, so a value
-    // that is still the default, or that Orca does not have at all, is taken as not changed then.
+    // init saves the settings it takes from an older copy and returns them only once, so it writes them to
+    // PENDING before it saves them, and they wait there until Orca has them all: turned off or ended before
+    // then, the next start gives Orca the rest. Not written, init saves nothing and the start stops here, so
+    // the next start takes them again. A value that is no longer what Orca had before (changed in Orca's
+    // settings since) is not overwritten, and so comes into the file with applySettings. Turned off before
+    // Orca's values were noted, they are not known: Orca's settings.get fills in the default from
+    // orca-plugin.json for each value never saved, so a value that is still the default, or that Orca does
+    // not have at all, is taken as not changed then.
     const started = await bridge('init')
-    if (started.values) await writeFile(PENDING, JSON.stringify({ values: started.values, from: started.from }))
+    if (started.error) throw new Error(`settings: ${started.error}`)
     if (off()) return
     const pending = started.values ? { values: started.values, from: started.from } : await readFile(PENDING, 'utf8').then(JSON.parse, () => null)
     if (pending?.values) {

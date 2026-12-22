@@ -190,6 +190,47 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["keep"], 7)
 
 
+class BridgeInitTests(unittest.TestCase):
+    """init takes an older copy's settings only once, so they must be in PENDING before the local file is saved."""
+
+    def init(self, directory, save=None):
+        here, old = Path(directory, "app"), Path(directory, "old")
+        here.mkdir(exist_ok=True)
+        old.mkdir()
+        Path(old, "ask-popup.local.json").write_text(json.dumps({"LANGUAGE": "ko", "SKIP_FRONT": ["Code.exe"]}),
+                                                     encoding="utf-8")
+        with patch.object(ask_config, "LOCAL", here / "ask-popup.local.json"), patch.object(ask_config, "HERE", here), \
+                patch.object(plugin_bridge, "PENDING", here / "orca-settings.pending.json", create=True), \
+                patch.object(plugin_bridge.ask_config, "save_values", save or ask_config.save_values), \
+                patch.object(plugin_bridge.manage_hooks, "status", lambda _: {"others": [str(old / "ask_popup.py")]}), \
+                patch.object(plugin_bridge.opencode, "refresh", lambda: None):
+            return plugin_bridge.init({})
+
+    def test_what_init_takes_is_in_pending_before_the_local_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            local, pending = Path(directory, "app", "ask-popup.local.json"), Path(directory, "app", "orca-settings.pending.json")
+            seen = []
+            real = ask_config.save_values
+
+            def save(values):
+                seen.append((json.loads(pending.read_text(encoding="utf-8")), local.exists()))
+                real(values)
+
+            handed = self.init(directory, save)
+            self.assertEqual((handed["values"]["language"], handed["values"]["skipApps"]), ("ko", "Code.exe"))
+            self.assertEqual(seen, [(handed, False)])
+            self.assertEqual(json.loads(pending.read_text(encoding="utf-8")), handed)
+            self.assertEqual(json.loads(local.read_text(encoding="utf-8"))["LANGUAGE"], "ko")
+            self.assertEqual(sorted(path.name for path in Path(directory, "app").iterdir()), [local.name, pending.name])
+
+    def test_init_saves_nothing_when_pending_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "app", "orca-settings.pending.json").mkdir(parents=True)  # A folder in its place.
+            with self.assertRaises(OSError):
+                self.init(directory)
+            self.assertEqual([path.name for path in Path(directory, "app").iterdir()], ["orca-settings.pending.json"])
+
+
 class SessionTests(unittest.TestCase):
     def test_duplicate_sessions_app_reply_and_stale_pid(self):
         sid, other_sid = uuid4().hex, uuid4().hex

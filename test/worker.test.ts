@@ -1090,6 +1090,83 @@ test('settings handed over without what Orca had reach Orca although Orca gives 
   }
 })
 
+// The starts in `steps`, one after the other, each over once the bridge processes it ran have ended (see
+// handOver), with the local file and PENDING put back afterwards. `start` mounts the worker with Orca's
+// settings at their defaults and gives its host, its log and the problem its start reported.
+async function starts(steps: (start: () => Promise<{ host: any, logs: string[], problem: string }>) => Promise<void>) {
+  const running: Promise<unknown>[] = []
+  const bridge = bridged((_, child) => void running.push(ended(child)))
+  const over = async () => {
+    while (running.length) await Promise.all(running.splice(0))
+  }
+  const saved = await readFile(local).catch(() => null)
+  try {
+    await steps(async () => {
+      const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
+      const logs: string[] = []
+      const worker = await mountWorker({ ...main, default: (given: any) => main.default({ ...given, log: (line: string) => void logs.push(line) }) }, { host })
+      try {
+        return { host, logs, problem: ((await worker.request('state')) as any).problem }
+      } finally {
+        await worker.deactivate()
+        await over()
+      }
+    })
+  } finally {
+    bridge.restore()
+    await over()
+    await rm(pending, { recursive: true, force: true })
+    if (saved) await writeFile(local, saved)
+    else await rm(local, { force: true })
+  }
+}
+// What Orca was given, key by key.
+const given = (host: any) => Object.fromEntries(host.callsOf('settings.set').map(({ key, value }: any) => [key, value]))
+
+// bridge init on its own, as a start runs it: what is on disk when the worker ends as soon as init has
+// answered, before it reads the answer (orca/testing's deactivate does not end the worker, so it is not used).
+function initAlone() {
+  for (const [command, ...args] of main.pythonCandidates()) {
+    const ran = childProcess.spawnSync(command, [...args, 'plugin_bridge.py', 'init'], { cwd: app, input: '{}', encoding: 'utf8' })
+    if (!ran.error) return JSON.parse(ran.stdout)
+  }
+  throw new Error('no Python')
+}
+
+test('settings init took reach Orca although the worker ended as soon as init answered', { timeout: 60000 }, async () => {
+  await starts(async (start) => {
+    await start() // So that the app is there.
+    await rm(local, { force: true })
+    await rm(pending, { force: true })
+    assert.equal(initAlone().values.skipApps, 'Code.exe')
+    assert.equal(await exists(local), true, 'init saved the settings')
+    const { host, problem } = await start()
+    assert.equal(problem, '')
+    assert.deepEqual([given(host).language, given(host).skipApps], ['ko', 'Code.exe'])
+    assert.equal(JSON.parse(await readFile(local, 'utf8')).LANGUAGE, 'ko')
+    assert.equal(await exists(pending), false)
+  })
+})
+
+// A folder in PENDING's place: neither init's Python nor the worker can write the file.
+test('settings init took reach Orca at the next start when PENDING could not be written', { timeout: 60000 }, async () => {
+  await starts(async (start) => {
+    await start() // So that the app is there.
+    await rm(local, { force: true })
+    await rm(pending, { force: true })
+    await mkdir(pending)
+    const first = await start()
+    assert.notEqual(first.problem, '')
+    assert.deepEqual(first.host.callsOf('settings.set'), [])
+    await rm(pending, { recursive: true })
+    const { host, problem } = await start()
+    assert.equal(problem, '')
+    assert.deepEqual([given(host).language, given(host).skipApps], ['ko', 'Code.exe'])
+    assert.equal(JSON.parse(await readFile(local, 'utf8')).LANGUAGE, 'ko')
+    assert.equal(await exists(pending), false)
+  })
+})
+
 // Orca's settings.set refuses a value that does not fit orca-plugin.json (too long, say) with `<key> <reason>`:
 // `refuse`, given each key Orca is to get, stands for it, and may turn the plugin off with `off`.
 async function refused(refuse: (key: string, off: () => void) => void, test: (worker: any, host: any, logs: string[]) => Promise<void>) {
