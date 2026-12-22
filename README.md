@@ -75,6 +75,7 @@ On Linux under Wayland (through XWayland), Ask Me can't tell when you're away, s
 | **Fold it** | Shrinks to an icon and keeps what you typed. Click the icon to open it again. | Still waiting for you |
 | **Close it** (× or `Esc`) | Gone for good | Waits in the chat |
 | **Answer in the chat** | Closes by itself, or stays open if you've started an answer | Answered |
+| **Open that chat in Orca** | Closes by itself after a moment, or stays open if you've started an answer | Waits in the chat |
 | **Run out of time** | Closes and saves what you typed | Waits in the chat |
 
 Several folded popups line up without covering each other.

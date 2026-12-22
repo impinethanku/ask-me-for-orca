@@ -18,6 +18,7 @@ import uuid
 import ask_config
 import lifecycle
 import live
+import orca_tab
 from ask_popup_question import has_word, is_question, tail_lines
 from popup_session import PopupSession
 
@@ -569,6 +570,17 @@ def front_exe():
         return ""
 
 
+def started(live_id):
+    """An answer was started in the popup (an option picked, words typed, an image pasted): the same markers as
+    live.protected, read without leaving the hold that would mark a normal answer as late."""
+    return live.path(live_id, "typing").exists() or live.path(live_id, "hold").exists()
+
+
+def orca_in_front():
+    """Orca is the front window. front_exe() gives orca.exe on Windows, Orca on macOS and orca on Linux."""
+    return re.sub(r"(?i)\.exe$", "", front_exe()) == "orca"
+
+
 def ui_page(spec):
     """WebView2판 창 HTML 한 장: ask_ui.html에 spec(본문·질문은 HTML로 바꿔서)을 넣는다."""
     import ask_md
@@ -667,6 +679,9 @@ def run_ui(spec, session=None, live_id=None):
             uis.insert(0, UI_WV)
         protected = False
         closed_at = None
+        # The user came back to Orca and opened the chat that asked: the popup closes as for "Answer in the app",
+        # unless an answer was started in it. Only popups from a chat; never settings or the preview.
+        back = orca_tab.Watch(spec.get("chat_id"), orca_in_front) if session and live_id and spec.get("chat_id") else None
 
         def should_close():
             nonlocal protected, closed_at
@@ -707,6 +722,9 @@ def run_ui(spec, session=None, live_id=None):
                                 live.touch(live_id)  # Tells the plugin this popup's hook is still the one running.
                             if should_close():
                                 log(f"{mode} closed after app reply")
+                                return None
+                            if back and not protected and not started(live_id) and back.back():
+                                log(f"{mode} closed: its chat is open in Orca")
                                 return None
                             got = board_answer() if session and not spec.get("view") else None
                             if isinstance(got, dict) and got:
@@ -844,6 +862,7 @@ def show(spec, session, away=True):
     chat =data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
     terminal = data.get("terminal") or ""
     spec = popup_spec(config, spec, data.get("who") or project_name(), asker_color(), away)
+    spec["chat_id"] = chat or ""  # run_ui closes the popup when the user opens this chat in Orca.
     board_put(spec, not spec.get("view"))
     past = live.remember(spec, spec["who"], chat or "", data["cwd"], terminal)
     live.put(sid, spec, spec["who"])
