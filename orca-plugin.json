@@ -79,19 +79,19 @@
         "default": false
       },
       {
+        "key": "orcaOtherChats",
+        "title": "Show other chats' questions in Orca",
+        "description": "On: questions from the chat you have open don't pop up. Off: no questions pop up while you use Orca.",
+        "type": "boolean",
+        "default": true
+      },
+      {
         "key": "skipApps",
         "title": "No popup while using these apps",
         "description": "One per line, such as Code. Questions that arrive while one of them is in front stay in Orca.",
         "type": "string",
         "multiline": true,
         "default": ""
-      },
-      {
-        "key": "orcaOtherChats",
-        "title": "Still ask about other chats while I'm in Orca",
-        "description": "When Orca is in the list above, a question from a chat other than the one open in Orca still pops up.",
-        "type": "boolean",
-        "default": true
       },
       {
         "key": "skipFolders",
