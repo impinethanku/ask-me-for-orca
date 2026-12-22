@@ -3,7 +3,7 @@ import childProcess, { spawn } from 'node:child_process'
 import { watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
-import { after } from 'node:test'
+import { after, afterEach } from 'node:test'
 import { basename, join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
@@ -32,6 +32,23 @@ const before = {
 await writeFile(claude, JSON.stringify(before))
 
 const main = await import('../worker/main.mjs')
+
+// What a test swaps out for its run is put back after it even when it fails, so that the next tests do not
+// fail with it: the copy, console.error, spawn, the platform, a worker still running, and each step in undo
+// (the settings file and marks nothingAfterOff moves aside, a copy left waiting at a gate).
+const swapped = { appFiles: { ...main.appFiles }, error: console.error, spawn: childProcess.spawn, platform: Object.getOwnPropertyDescriptor(process, 'platform')! }
+const undo: (() => unknown)[] = []
+afterEach(async () => {
+  for (const step of undo.splice(0).reverse()) await step()
+  main.deactivate()
+  Object.assign(main.appFiles, swapped.appFiles)
+  console.error = swapped.error
+  if (childProcess.spawn !== swapped.spawn) {
+    childProcess.spawn = swapped.spawn
+    syncBuiltinESMExports()
+  }
+  Object.defineProperty(process, 'platform', swapped.platform)
+})
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const until = async (ok: () => boolean | Promise<boolean>) => {
   for (let i = 0; i < 80; i++) {
@@ -405,6 +422,16 @@ async function nothingAfterOff() {
     error(...args)
   }
   const before = active()
+  let undone = false
+  const putBack = async () => {
+    console.error = error
+    if (undone) return
+    undone = true
+    for (const name of marked) await rm(join(app, 'live', name), { force: true })
+    if (saved) await writeFile(local, saved)
+    await rm(pending, { force: true })
+  }
+  undo.push(putBack) // Also when the test fails before it checks.
   // marks and init: whether the start was turned off before it removed the marks or ran bridge init.
   return async (host: any, { marks = true, init = true } = {}) => {
     await sleep(2000)
@@ -417,9 +444,7 @@ async function nothingAfterOff() {
       assert.deepEqual(lines.filter((line) => line.includes('] start: ')), [])
       assert.ok(active() <= before, 'a watcher or a timer was started')
     } finally {
-      for (const name of marked) await rm(join(app, 'live', name), { force: true })
-      if (saved) await writeFile(local, saved)
-      await rm(pending, { force: true })
+      await putBack()
     }
   }
 }
@@ -592,6 +617,7 @@ test('turning the plugin off while copying puts no file in place', { timeout: 60
   const log = steps()
   let release = () => {}
   const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
   let calls = 0
   const cp = main.appFiles.cp
   main.appFiles.cp = async (...args: any[]) => {
@@ -790,6 +816,7 @@ test('turning the plugin off while the copy runs starts nothing after it', { tim
   const real = main.appFiles.cp
   let release = () => {}
   const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
   let calls = 0
   main.appFiles.cp = async (...args: any[]) => {
     if (++calls === 1) await gate
@@ -816,6 +843,7 @@ test('turning the plugin off while the files are put in place starts nothing aft
   const real = main.appFiles.rename
   let release = () => {}
   const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
   let calls = 0
   main.appFiles.rename = async (...args: any[]) => {
     if (++calls === 1) await gate
@@ -886,6 +914,7 @@ test('requests that waited for the start do nothing once the plugin is turned of
   const real = main.appFiles.cp
   let release = () => {}
   const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
   let calls = 0
   main.appFiles.cp = async (...args: any[]) => {
     if (++calls === 1) await gate
