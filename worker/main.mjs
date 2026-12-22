@@ -10,6 +10,7 @@ import { watch } from 'node:fs'
 import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 import { asker, chatQuestions } from './asks.mjs'
@@ -24,6 +25,10 @@ const POLL_MS = 2000
 const BEAT_MS = 5000 // How often the hooks hear that the plugin is on (see lifecycle.py).
 const ASK_MS = 1000 // How often Orca's record of the chats is asked for waiting questions (well under 1 ms each).
 const FRESH_MS = 20 * 1000 // An open popup's hook touches its list entry every 5 seconds.
+// A file in APP that another process is reading (an antivirus or indexer, a hook starting) can't be
+// replaced on Windows for a moment. The copy is tried again for about 5 seconds before the start fails.
+const COPY_TRIES = 20
+const COPY_WAIT_MS = 250
 // The Windows popup's WebView2 files, from Microsoft's own package on NuGet. They are not in the
 // plugin (the community marketplace takes no binary files), so the worker fetches them once and
 // keeps only files whose SHA-256 is the one written here.
@@ -137,14 +142,32 @@ export async function popup(mode, input, stillWaiting = () => true) {
   return run(command, [...args, 'ask_popup.py', mode], JSON.stringify(input), { cwd: APP, env: { ...process.env, ORCA_CLI_COMMAND: cli } })
 }
 
-/** Copies the popup into APP. */
-async function copyApp() {
+export const appFiles = { cp } // The tests make the copy fail the way Windows does.
+
+/** Copies the popup into APP, once. */
+async function copyOnce() {
   await mkdir(LIVE, { recursive: true })
   await mkdir(HISTORY, { recursive: true })
   for (const name of await readdir(SOURCE)) {
     // live and history are this machine's records, never part of the app.
     if (name === '__pycache__' || name === 'wv2' || name === 'live' || name === 'history' || name.startsWith('test_')) continue
-    await cp(join(SOURCE, name), join(APP, name), { recursive: true })
+    await appFiles.cp(join(SOURCE, name), join(APP, name), { recursive: true })
+  }
+}
+
+/**
+ * Copies the popup into APP, again while a file there is held (EBUSY). Any other error ends it at
+ * once, and so does turning the plugin off (signal).
+ */
+async function copyApp(signal) {
+  for (let tries = 1; ; tries++) {
+    signal.throwIfAborted()
+    try {
+      return await copyOnce()
+    } catch (error) {
+      if (error.code !== 'EBUSY' || tries >= COPY_TRIES) throw error
+    }
+    await wait(COPY_WAIT_MS, undefined, { signal })
   }
 }
 
@@ -342,12 +365,13 @@ export default async function activate(orca) {
   orca.hooks.on('agent.tool.after', (call) => void asks.toolEnded(call))
   orca.events.on('agent.status.changed', ({ terminalId, state: now }) => void (now === 'done' && asks.settled(terminalId)))
 
+  const quit = new AbortController()
   const ready = (async () => {
     if (!supportedPlatform()) throw new Error('Ask Me is not supported on this platform.')
     await beat()
     const beating = setInterval(() => void beat().catch((error) => orca.log(`alive: ${error.message}`)), BEAT_MS)
-    stops.push(() => clearInterval(beating), watchForRemoval)
-    await copyApp()
+    stops.push(() => clearInterval(beating), watchForRemoval, () => quit.abort())
+    await copyApp(quit.signal)
     // The agents' hooks tell the user once after each plugin start that popups can't open (ask_popup.py NO_X11_MARK),
     // and the panel starts again from this worker's own DISPLAY.
     if (process.platform === 'linux') {
@@ -385,6 +409,7 @@ export default async function activate(orca) {
     }, ASK_MS)
     stops.push(() => watcher.close(), () => clearInterval(poll), () => clearInterval(looking), record.close)
   })().catch(async (error) => {
+    if (quit.signal.aborted && error.name === 'AbortError') return // Turned off while the copy waited.
     state.problem = error.message
     orca.log(`start: ${error.message}`)
     await publish()

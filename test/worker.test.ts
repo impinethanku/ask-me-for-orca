@@ -299,6 +299,101 @@ test('WebView2 files that could not be downloaded are reported', { ...windows, t
   }
 })
 
+// On Windows a file in the app folder that another process is reading can't be replaced (EBUSY).
+// Linux lets it go, so these tests make the copy itself fail the first times.
+const held = (times: number, code = 'EBUSY') => {
+  const real = main.appFiles.cp
+  let calls = 0
+  main.appFiles.cp = async (...args: any[]) => {
+    if (++calls <= times) throw Object.assign(new Error(`${code}: made up for the test, unlink 'plugin_bridge.py'`), { code })
+    return real(...args)
+  }
+  return { calls: () => calls, restore: () => void (main.appFiles.cp = real) }
+}
+
+test('a file held for a moment at the start is copied again', { timeout: 60000 }, async () => {
+  const copy = held(3)
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.ok(copy.calls() > 3)
+  } finally {
+    copy.restore()
+    await worker.deactivate()
+  }
+})
+
+test('a file that stays held is named', { timeout: 60000 }, async () => {
+  const copy = held(Infinity)
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.match(((await worker.request('state')) as any).problem, /^EBUSY/)
+    assert.ok(copy.calls() > 1) // Tried again before giving up.
+  } finally {
+    copy.restore()
+    await worker.deactivate()
+  }
+})
+
+test('a copy that fails for another reason is named at once', { timeout: 60000 }, async () => {
+  const copy = held(Infinity, 'ENOENT')
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.match(((await worker.request('state')) as any).problem, /^ENOENT/)
+    assert.equal(copy.calls(), 1)
+  } finally {
+    copy.restore()
+    await worker.deactivate()
+  }
+})
+
+test('turning the plugin off stops copying again', { timeout: 60000 }, async () => {
+  const copy = held(Infinity)
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    await until(() => copy.calls() > 0)
+  } finally {
+    await worker.deactivate()
+  }
+  const calls = copy.calls()
+  await sleep(1500)
+  copy.restore()
+  assert.equal(copy.calls(), calls)
+})
+
+test('a file another process reads at the start is copied once it is let go', { ...windows, timeout: 60000 }, async () => {
+  const first = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await first.request('state')) as any).problem, '')
+  } finally {
+    await first.deactivate()
+  }
+  // Python opens files without letting others delete them, so the copy can't replace this one for 1.5 seconds.
+  const opened = join(dir, 'held.ready')
+  const reader = spawn('python', ['-c', `import pathlib, sys, time
+with open(sys.argv[1], 'rb'):
+    pathlib.Path(sys.argv[2]).touch()
+    time.sleep(1.5)`, join(app, 'plugin_bridge.py'), opened], { windowsHide: true })
+  const ended = new Promise<number | null>((resolve, reject) => {
+    reader.on('error', reject)
+    reader.on('close', resolve)
+  })
+  try {
+    await until(() => exists(opened))
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      assert.equal(((await worker.request('state')) as any).problem, '')
+    } finally {
+      await worker.deactivate()
+    }
+    assert.equal(await ended, 0)
+  } finally {
+    reader.kill()
+    await ended.catch(() => {})
+    await rm(opened, { force: true })
+  }
+})
+
 test('the Linux panel warning follows how the last popup window went', { skip: process.platform !== 'linux' && 'Linux only', timeout: 30000 }, async () => {
   const display = process.env.DISPLAY
   const wayland = process.env.WAYLAND_DISPLAY
