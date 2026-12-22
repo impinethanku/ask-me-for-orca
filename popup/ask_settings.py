@@ -49,7 +49,7 @@ TEXT = {
         "pick_none": "창이 열린 앱이 없습니다",
         "sec_skip": "팝업을 띄우지 않을 때",
         "SKIP_FRONT": "이 앱이 맨 앞에 있을 때",
-        "SKIP_FRONT_help": "한 줄에 하나씩. Orca, orca.exe, 경로 모두 됩니다.",
+        "SKIP_FRONT_help": "한 줄에 하나씩. Code, Code.exe, 경로 모두 됩니다.",
         "SKIP_CWD": "이 폴더에서 연 Claude Code 세션",
         "SKIP_CWD_help": "고른 폴더는 하위 폴더까지 빠집니다. scratch처럼 일부만 적으면 그 글자가 든 경로가 모두 빠집니다.",
         "add_folder": "폴더 추가",
@@ -131,7 +131,7 @@ TEXT = {
         "pick_none": "No apps with open windows",
         "sec_skip": "When not to show a popup",
         "SKIP_FRONT": "While one of these apps is in front",
-        "SKIP_FRONT_help": "One per line. Orca, orca.exe or a full path all work.",
+        "SKIP_FRONT_help": "One per line. Code, Code.exe or a full path all work.",
         "SKIP_CWD": "Claude Code sessions opened in these folders",
         "SKIP_CWD_help": "An added folder skips its subfolders too. Part of a name, such as scratch, skips every path containing it.",
         "add_folder": "Add folder",
@@ -309,7 +309,12 @@ SYSTEM_APPS = {"applicationframehost", "textinputhost", "shellexperiencehost", "
 
 
 def running_apps():
-    """Names of apps with a visible top-level window, for the app pickers. Names only, no window titles."""
+    """Names of apps with a visible top-level window, for the app pickers. Names only, no window titles. Never Orca:
+    the switch decides for Orca (ask_config.without_orca)."""
+    return ask_config.without_orca(visible_apps())
+
+
+def visible_apps():
     if os.name != "nt":
         try:
             if sys.platform == "darwin":

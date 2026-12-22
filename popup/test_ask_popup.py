@@ -132,8 +132,9 @@ class ConfigTests(unittest.TestCase):
                 ask_config.save_values(ask_settings.from_form(raw, "ko"))
                 saved = json.loads(local.read_text(encoding="utf-8"))
                 # Keys already in the file stay even when equal to the defaults; app names in any form are stored one way.
-                # Windows compares the front app as "orca.exe"; macOS and Linux by the bare name.
-                apps = ["Code.exe", "orca.exe"] if os.name == "nt" else ["Code", "orca"]
+                # Windows compares the front app as "code.exe"; macOS and Linux by the bare name. Orca, in any form, is
+                # not kept: the switch decides for Orca.
+                apps = ["Code.exe"] if os.name == "nt" else ["Code"]
                 self.assertEqual(saved, {"WAIT_SEC": 1500, "LANGUAGE": "ko", "SKIP_FRONT": apps,
                                          "IDLE_SKIP": 0, "FOCUS_APP": "Orca"})
                 self.assertEqual(ask_settings.from_form(dict(raw, AWAY_SEC="90", AWAY_SEC_unit="s"), "en")["AWAY_SEC"], 90)
@@ -173,6 +174,42 @@ class ConfigTests(unittest.TestCase):
                 self.assertTrue(plugin_bridge.apply({"orcaOtherChats": True})["values"]["orcaOtherChats"])
                 ask_config.save_values(ask_settings.from_form(raw, "en"))
                 self.assertTrue(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+
+    def test_orca_is_taken_off_the_app_list_in_every_saved_form(self):
+        import ask_settings
+        with tempfile.TemporaryDirectory() as directory:
+            local, old = Path(directory, "test-settings.json"), Path(directory, "old", "ask-popup.local.json")
+            old.parent.mkdir()
+            with patch.object(ask_config, "LOCAL", local), patch.object(ask_config, "HERE", local.parent), \
+                    patch.object(plugin_bridge.opencode, "refresh", lambda: None), \
+                    patch.object(plugin_bridge.manage_hooks, "status", lambda _: {"others": [str(old.with_name("ask_popup.py"))]}):
+                for saved, kept in ((["orca.exe", "Code.exe"], ["Code.exe"]), (["Orca"], []),
+                                    (["C:\\Program Files\\Orca\\Orca.exe", "/Applications/Orca.app", "Orca.app/",
+                                      "/opt/Orca/orca-ide", "Orchestra"], ["Orchestra"])):
+                    with self.subTest(saved=saved):
+                        local.write_text(json.dumps({"SKIP_FRONT": saved}), encoding="utf-8")
+                        self.assertEqual(ask_config.load()[0]["SKIP_FRONT"], kept)  # Read from the file.
+                        ask_config.save_values({"SKIP_FRONT": saved})
+                        self.assertEqual(json.loads(local.read_text(encoding="utf-8"))["SKIP_FRONT"], kept)  # Saved.
+                # Orca's setting: the list in effect has no Orca, and the worker is told to write it back.
+                local.write_text("{}", encoding="utf-8")
+                got = plugin_bridge.apply({"skipApps": "orca.exe\nCode.exe"})
+                code = "Code.exe" if os.name == "nt" else "Code"
+                self.assertEqual((got["values"]["skipApps"], got["orcaDropped"]), (code, True))
+                got = plugin_bridge.apply({"skipApps": "Code.exe"})
+                self.assertEqual((got["values"]["skipApps"], got["orcaDropped"]), (code, False))
+                self.assertFalse(plugin_bridge.apply({})["orcaDropped"])
+                # An older copy's settings taken over on the first start.
+                local.unlink()
+                old.write_text('{"SKIP_FRONT": ["Orca.app", "Code.exe"], "ORCA_OTHER_CHATS": false}', encoding="utf-8")
+                taken = plugin_bridge.init({})["values"]
+                self.assertEqual((taken["skipApps"], taken["orcaOtherChats"]), ("Code.exe", False))
+                self.assertEqual(json.loads(local.read_text(encoding="utf-8"))["SKIP_FRONT"], ["Code.exe"])
+                # The window's list of running apps never offers Orca.
+                with patch.object(ask_settings, "visible_apps", lambda: ["Code", "Orca", "orca-ide"]):
+                    self.assertEqual(ask_settings.running_apps(), ["Code"])
+        self.assertEqual(ask_config.default_values()["SKIP_FRONT"], [])
+        self.assertTrue(ask_config.default_values()["ORCA_OTHER_CHATS"])
 
     def test_hook_status_finds_other_copies(self):
         with tempfile.TemporaryDirectory() as directory:

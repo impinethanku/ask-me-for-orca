@@ -4,6 +4,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +50,18 @@ LABELS = {
 }
 
 
+ORCA_APPS = {"orca", "orca-ide"}  # orca-ide is Orca's program name on Linux.
+
+
+def without_orca(apps):
+    """The app list less Orca, however it was written: orca, Orca.exe, Orca.app or a full path. Whether a question pops
+    up while Orca is in front is the ORCA_OTHER_CHATS switch's to decide, so an older list's Orca is dropped."""
+    def name(app):
+        last = re.split(r"[\\/]", app.strip().strip('"').strip().rstrip("\\/"))[-1]
+        return re.sub(r"(?i)\.(exe|app)$", "", last).strip().casefold()
+    return [app for app in apps if name(app) not in ORCA_APPS]
+
+
 class SettingError(ValueError):
     """A rejected value. key names the field so the settings window can mark it."""
 
@@ -67,6 +80,7 @@ def validate(values, defaults):
         if isinstance(value, list) and any(not isinstance(item, str) or not item for item in value):
             raise SettingError(key, f"{key} must contain nonempty strings.")
     config = defaults | values
+    config["SKIP_FRONT"] = without_orca(config["SKIP_FRONT"])
     # The installed hooks allow 1600 seconds including setup and fallback.
     for key in ("WAIT_SEC", "IDLE_SKIP", "AWAY_SEC"):
         minimum = 1 if key == "WAIT_SEC" else 0
@@ -114,6 +128,8 @@ def save_values(values):
     """Write the local file. Keys already in it and values that differ from the defaults are kept."""
     base = default_values()
     validate(values, base)
+    if "SKIP_FRONT" in values:
+        values = values | {"SKIP_FRONT": without_orca(values["SKIP_FRONT"])}
     try:
         existing = json.loads(LOCAL.read_text(encoding="utf-8-sig"))
         existing = existing if isinstance(existing, dict) else {}

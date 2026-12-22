@@ -253,9 +253,27 @@ test('settings saved in the panel reach Orca, wrong ones do not', { ...windows, 
     await worker.request('pause', { paused: false })
     assert.equal(((await worker.request('state')) as any).paused, false)
     const again: any = await worker.request('form')
-    assert.deepEqual([again.values.popupSeconds, again.values.skipApps, again.values.language], [300, 'orca.exe\nCode.exe', 'ko'])
+    assert.deepEqual([again.values.popupSeconds, again.values.skipApps, again.values.language], [300, 'Code.exe', 'ko']) // Never Orca.
     const set = host.callsOf('settings.set').map((c: any) => JSON.stringify(c))
     assert.ok(set.some((c: string) => c.includes('popupSeconds') && c.includes('300')), set.join())
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('Orca saved in the app list is taken out of Orca\'s own setting, once', { timeout: 60000 }, async () => {
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: 'orca.exe\nCode.exe', orcaOtherChats: false } })
+  const worker = await mountWorker(main, { host })
+  try {
+    await worker.request('state')
+    const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
+    await until(() => host.callsOf('settings.set').some((c: any) => JSON.stringify(c).includes('skipApps')))
+    await sleep(400) // The write echoes back after 300 ms: it must not be written again.
+    const written = host.callsOf('settings.set').map((c: any) => JSON.stringify(c)).filter((c: string) => c.includes('skipApps'))
+    assert.equal(written.length, 1, written.join())
+    assert.ok(written[0].includes(JSON.stringify(code)) && !/orca/i.test(written[0]), written[0])
+    const { values }: any = await worker.request('form')
+    assert.deepEqual([values.skipApps, values.orcaOtherChats], [code, false]) // The switch keeps what was saved.
   } finally {
     await worker.deactivate()
   }

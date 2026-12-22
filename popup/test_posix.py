@@ -465,7 +465,7 @@ class PosixTests(unittest.TestCase):
                    '71) "Orca" ASN:0x0-0x8c08c: (in front) \n    pid = 7860 type="Foreground" flavor=3 \n')
         with patch.object(sys, "platform", "darwin"), \
              patch.object(ask_settings.subprocess, "run", return_value=SimpleNamespace(stdout=listing, returncode=0)):
-            self.assertEqual(ask_settings.running_apps(), ["Orca", "Safari"])
+            self.assertEqual(ask_settings.running_apps(), ["Safari"])  # Never Orca: the switch decides for Orca.
 
     def test_mac_skip_front_app_from_lsappinfo(self):
         def mac(command, **_):

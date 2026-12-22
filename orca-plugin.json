@@ -81,10 +81,10 @@
       {
         "key": "skipApps",
         "title": "No popup while using these apps",
-        "description": "One per line, such as Orca. Questions that arrive while one of them is in front stay in Orca.",
+        "description": "One per line, such as Code. Questions that arrive while one of them is in front stay in Orca.",
         "type": "string",
         "multiline": true,
-        "default": "orca.exe"
+        "default": ""
       },
       {
         "key": "orcaOtherChats",

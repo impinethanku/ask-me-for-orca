@@ -309,6 +309,8 @@ export default async function activate(orca) {
   async function applySettings() {
     try {
       const result = await bridge('apply', await orca.settings.get())
+      // Orca dropped from an older app list (ask_config.without_orca) is dropped from Orca's own setting too, once.
+      if (result.orcaDropped && !result.error && !Object.keys(result.errors ?? {}).length) await orca.settings.set('skipApps', result.values.skipApps)
       if (result.language) state.language = result.language === 'ko' ? 'ko' : 'en'
       if (typeof result.paused === 'boolean') state.paused = result.paused
       state.settingErrors = [...Object.values(result.errors ?? {}), ...(result.error ? [result.error] : [])]

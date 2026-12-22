@@ -587,9 +587,10 @@ def orca_in_front(front=None):
 
 
 def other_chat_open(front, chat):
-    """Orca is in front with a chat open that is surely not the one that asked, and the switch says to ask then.
+    """Orca is in front with a chat open that is surely not the one that asked, and the switch (ORCA_OTHER_CHATS) says
+    to ask then. This alone decides while Orca is in front; Orca is never on the app list (ask_config.without_orca).
     One read of Orca's record. No chat id (an agent in a terminal), a group room, a tab that isn't a chat (open_chat
-    gives "") and any problem reading are "not known": the popup stays back as before."""
+    gives "") and any problem reading are "not known": the popup stays back. With the switch off, it always stays."""
     chat = orca_tab.usable(chat)
     if not config["ORCA_OTHER_CHATS"] or not chat or not orca_in_front(front):
         return False
@@ -875,11 +876,17 @@ def show(spec, session, away=True):
         return None
     chat =data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
     front = front_exe()
-    if front in {name.casefold() for name in config["SKIP_FRONT"]} and not other_chat_open(front, chat):
-        log(f"{mode} skipped in configured foreground app")
+    in_orca = orca_in_front(front)
+    # Orca in front is the switch's alone (other_chat_open); the app list is for the other apps.
+    if in_orca:
+        skip = not other_chat_open(front, chat)
+    else:
+        skip = front in {name.casefold() for name in config["SKIP_FRONT"]}
+    if skip:
+        log(f"{mode} skipped {'while Orca is in front' if in_orca else 'in configured foreground app'}")
         board_put(spec, False)
         return None
-    if config["SKIP_FRONT"]:
+    if config["SKIP_FRONT"] or in_orca:
         log(f"{mode} showing, foreground app: {front or 'unknown'}")
     terminal = data.get("terminal") or ""
     spec = popup_spec(config, spec, data.get("who") or project_name(), asker_color(), away)

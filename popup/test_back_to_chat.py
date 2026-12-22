@@ -468,13 +468,15 @@ class PopupTests(unittest.TestCase):
         self.orca = self.base / "orca"
         self.log = self.base / "log.txt"
         self.front = "orca.exe" if os.name == "nt" else "orca"
+        self.elsewhere = "code.exe" if os.name == "nt" else "code"
+        self.away_until = None  # Until then another app is in front: the user comes back to Orca with the popup open.
         self.config = ask_config.default_values() | {"ATTACH_DIR": str(self.base / "attach"), "WAIT_SEC": 30}
         self.opened = []
         for target, name, value in (
             (ask_config, "LIVE", self.base / "live"), (ask_config, "HISTORY", self.base / "history"),
             (ask_config, "LAST_CALL", self.base / "lastcall"), (ask_popup, "LOG", str(self.log)),
             (ask_popup.lifecycle, "inactive", lambda: False), (ask_popup, "idle_sec", lambda: 0),
-            (ask_popup, "front_exe", lambda: self.front), (ask_popup, "away_supported", lambda: False),
+            (ask_popup, "front_exe", self.front_now), (ask_popup, "away_supported", lambda: False),
             (ask_popup, "open_chat", lambda *args: self.opened.append(args) or ""),
             (ask_config, "load", lambda: (self.config, None)),
         ):
@@ -486,11 +488,16 @@ class PopupTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def hook(self, mode, data, window=FakeWindow):
-        """Runs ask_popup.py the way Claude Code, the worker and OpenCode do. Returns (code, stdout, stderr, seconds)."""
+    def front_now(self):
+        return self.elsewhere if self.away_until is not None and time.monotonic() < self.away_until else self.front
+
+    def hook(self, mode, data, window=FakeWindow, come_back=False):
+        """Runs ask_popup.py the way Claude Code, the worker and OpenCode do. Returns (code, stdout, stderr, seconds).
+        come_back: the question arrives while another app is in front, and the user is back in Orca 0.3 s later."""
         data = {"session_id": "s-" + uuid4().hex, "cwd": "", **data}
         out, err = io.StringIO(), io.StringIO()
         start = time.monotonic()
+        self.away_until = start + 0.3 if come_back else None
         with patch.object(sys, "argv", ["ask_popup.py", mode]), \
                 patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(data).encode()))), \
                 patch.object(ask_popup.subprocess, "Popen", window), redirect_stdout(out), redirect_stderr(err):
@@ -520,19 +527,19 @@ class PopupTests(unittest.TestCase):
 
     def test_claude_code_question_closes_on_its_chat(self):
         make_record(self.orca, "chat-a")
-        self.assert_closed_without_answer(self.hook("pre", self.PRE))
+        self.assert_closed_without_answer(self.hook("pre", self.PRE, come_back=True))
 
     def test_claude_code_reply_question_closes_on_its_chat(self):
         make_record(self.orca, "chat-a")
-        self.assert_closed_without_answer(self.hook("stop", self.STOP))
+        self.assert_closed_without_answer(self.hook("stop", self.STOP, come_back=True))
 
     def test_other_agents_read_only_popup_closes_on_its_chat(self):
         make_record(self.orca, "chat-a")
-        self.assert_closed_without_answer(self.hook("ask", self.OTHER))
+        self.assert_closed_without_answer(self.hook("ask", self.OTHER, come_back=True))
 
     def test_opencode_popup_closes_on_its_chat(self):
         make_record(self.orca, "chat-a")
-        self.assert_closed_without_answer(self.hook("ask", self.OPENCODE))
+        self.assert_closed_without_answer(self.hook("ask", self.OPENCODE, come_back=True))
 
     def test_folded_popup_closes_on_its_chat(self):
         make_record(self.orca, "chat-a")
@@ -543,7 +550,7 @@ class PopupTests(unittest.TestCase):
             original(window, *args, **kwargs)
             live.path(sid, "min").write_text("0", encoding="utf-8")
         with patch.object(FakeWindow, "__init__", fold):
-            self.assert_closed_without_answer(self.hook("pre", {**self.PRE, "session_id": sid}))
+            self.assert_closed_without_answer(self.hook("pre", {**self.PRE, "session_id": sid}, come_back=True))
         self.assertFalse(live.path(sid, "min").exists())
 
     def test_mac_and_linux_front_names(self):
@@ -556,8 +563,8 @@ class PopupTests(unittest.TestCase):
                 self.front = front
                 self.assertFalse(ask_popup.orca_in_front())
 
-    def assert_stays(self, mode, data, before=None):
-        result = self.hook(mode, data, ShortWindow) if before is None else before()
+    def assert_stays(self, mode, data, before=None, come_back=False):
+        result = self.hook(mode, data, ShortWindow, come_back) if before is None else before()
         code, out, err, seconds = result
         self.assertFalse(self.closed_here(), self.log.read_text(encoding="utf-8"))
         self.assertGreaterEqual(seconds, ShortWindow.life)  # Open until the window itself ended.
@@ -587,22 +594,22 @@ class PopupTests(unittest.TestCase):
                     original(window, *args, **kwargs)
                     live.path(sid, marker).write_text("1", encoding="utf-8")
                 with patch.object(ShortWindow, "__init__", start):
-                    self.assert_stays("pre", {**self.PRE, "session_id": sid})
+                    self.assert_stays("pre", {**self.PRE, "session_id": sid}, come_back=True)
 
     def test_no_record_or_no_chat_does_not_close(self):
-        self.assert_stays("pre", self.PRE)  # No record at all.
+        self.assert_stays("pre", self.PRE, come_back=True)  # No record at all.
         make_record(self.orca, "chat-a", parts={key("unifiedTabs", BOT): "changed"})
-        self.assert_stays("pre", self.PRE)
+        self.assert_stays("pre", self.PRE, come_back=True)
         make_record(self.orca, "chat-a")
         with patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": ""}):
-            self.assert_stays("pre", self.PRE)  # A Claude Code outside Orca's chats.
-        self.assert_stays("ask", {**self.OTHER, "chat": "", "terminal": "pty-1"})  # An agent in a terminal.
+            self.assert_stays("pre", self.PRE, come_back=True)  # A Claude Code outside Orca's chats.
+        self.assert_stays("ask", {**self.OTHER, "chat": "", "terminal": "pty-1"}, come_back=True)  # An agent in a terminal.
 
     def test_a_record_of_another_shape_keeps_the_popup(self):
         for parts in ({key("activeWorktreeId"): {"id": "x"}}, {key("activeWorkspaceKey"): ["x"]}):
             with self.subTest(parts=parts):
                 make_record(self.orca, "chat-a", parts=parts)
-                self.assert_stays("pre", self.PRE)
+                self.assert_stays("pre", self.PRE, come_back=True)
 
     def test_settings_and_preview_never_watch(self):
         make_record(self.orca, "chat-a")
@@ -617,9 +624,9 @@ class PopupTests(unittest.TestCase):
 
 
 class OtherChatTests(unittest.TestCase):
-    """Orca on the skip list and in front: a question from a chat other than the open one still pops up. Each test
-    asks each kind once: a Claude Code question, a reply that ends in a question, another agent's and OpenCode's."""
-    setUp, hook = PopupTests.setUp, PopupTests.hook
+    """Orca in front: the switch alone decides, and a question from a chat other than the open one still pops up. Each
+    test asks each kind once: a Claude Code question, a reply that ends in a question, another agent's and OpenCode's."""
+    setUp, hook, front_now = PopupTests.setUp, PopupTests.hook, PopupTests.front_now
     KINDS = (("pre", PopupTests.PRE), ("stop", PopupTests.STOP), ("ask", PopupTests.OTHER), ("ask", PopupTests.OPENCODE))
 
     def shown(self, chat="chat-a", terminal=""):
@@ -640,46 +647,45 @@ class OtherChatTests(unittest.TestCase):
             result.append(bool(started))
         return result
 
-    def setup_orca_skipped(self):
-        self.config["SKIP_FRONT"] = [self.front]
-
     def test_a_question_from_another_chat_pops_up(self):
-        self.setup_orca_skipped()
         make_record(self.orca, "chat-b")
         self.assertEqual(self.shown(), [True] * 4)
 
     def test_a_question_from_the_chat_open_stays(self):
-        self.setup_orca_skipped()
         make_record(self.orca, "chat-a")
         self.assertEqual(self.shown(), [False] * 4)
 
     def test_a_tab_that_is_not_a_chat_or_no_record_stays(self):
-        self.setup_orca_skipped()
         self.assertEqual(self.shown(), [False] * 4)  # No record.
         make_record(self.orca, "chat-b", parts={key("tabGroups", BOT): [{"id": "group-1", "activeTabId": "terminal-1"}]})
         self.assertEqual(self.shown(), [False] * 4)
 
     def test_no_chat_id_or_a_group_room_stays(self):
-        self.setup_orca_skipped()
         make_record(self.orca, "chat-b")
         self.assertEqual(self.shown("", "pty-1"), [False] * 4)  # An agent in a terminal.
         self.assertEqual(self.shown(orca_tab.GROUP_CHAT + "x"), [False] * 4)
 
     def test_the_switch_off_keeps_every_question_in_orca(self):
-        self.setup_orca_skipped()
         self.config["ORCA_OTHER_CHATS"] = False
         make_record(self.orca, "chat-b")
         self.assertEqual(self.shown(), [False] * 4)
 
-    def test_orca_not_on_the_list_always_pops_up(self):
-        make_record(self.orca, "chat-a")
-        self.assertEqual(self.shown(), [True] * 4)
-
-    def test_another_app_on_the_list_in_front_stays(self):
+    def test_orca_on_an_older_list_changes_nothing(self):
+        self.config["SKIP_FRONT"] = [self.front, "Code.exe"]  # As a list saved before Orca was taken off it.
         make_record(self.orca, "chat-b")
-        self.front = "code.exe" if os.name == "nt" else "code"
-        self.config["SKIP_FRONT"] = ["orca.exe" if os.name == "nt" else "orca", self.front]
+        self.assertEqual(self.shown(), [True] * 4)
+        make_record(self.orca, "chat-a")
         self.assertEqual(self.shown(), [False] * 4)
+
+    def test_another_app_in_front_goes_by_the_list(self):
+        make_record(self.orca, "chat-b")
+        self.front = self.elsewhere
+        self.assertEqual(self.shown(), [True] * 4)  # Not on the list.
+        self.config["SKIP_FRONT"] = [self.front]
+        self.assertEqual(self.shown(), [False] * 4)
+        self.config["ORCA_OTHER_CHATS"] = False  # The switch is for Orca only.
+        self.config["SKIP_FRONT"] = []
+        self.assertEqual(self.shown(), [True] * 4)
 
 
 if __name__ == "__main__":
