@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access, utimes } from 'node:fs/promises'
 import childProcess, { spawn } from 'node:child_process'
-import { readFileSync, watch } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
 import { after, afterEach } from 'node:test'
@@ -906,21 +906,42 @@ test('turning the plugin off right after the copy starts nothing after it', { ti
   await checked(host, { marks: false, init: process.platform === 'linux' })
 })
 
+// The bridge actions the worker runs (plugin_bridge.py's argument), each told to `each` with its process as it starts.
+const bridged = (each: (action: string, child: any) => void) => {
+  const real = childProcess.spawn
+  childProcess.spawn = ((command: string, args: string[] = [], ...rest: any[]) => {
+    const child = (real as any)(command, args, ...rest)
+    const at = args.indexOf('plugin_bridge.py')
+    if (at >= 0) each(args[at + 1], child)
+    return child
+  }) as any
+  syncBuiltinESMExports() // main.mjs imported spawn by name.
+  return { restore: () => void (childProcess.spawn = real, syncBuiltinESMExports()) }
+}
+const ended = (child: any) => new Promise((done) => child.on('close', done).on('error', done))
+
 // Turned off while bridge init runs: it writes the settings file from the old copy and returns them for Orca.
+// Turned off as its process starts, and checked once it has ended: a change in the folder that a watcher
+// heard could be an earlier one, told late (macOS).
 test('turning the plugin off while bridge init runs starts nothing after it', { timeout: 60000 }, async () => {
   const checked = await nothingAfterOff()
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
   let worker: any
-  const seen = watch(app, (_, name) => {
-    if (name === 'ask-popup.local.json') void worker?.deactivate()
+  let init: Promise<unknown> | undefined
+  const bridge = bridged((action, child) => {
+    if (action !== 'init' || init) return
+    init = ended(child)
+    void worker?.deactivate()
   })
   try {
     worker = await mountWorker(main, { host })
-    await until(() => exists(local))
+    await assert.rejects(worker.request('state'), /turned off/) // Answered once the start has ended.
+    await init
   } finally {
-    seen.close()
+    bridge.restore()
     await worker?.deactivate()
   }
+  assert.equal(await exists(local), true, 'bridge init did not run')
   await checked(host, { marks: false, init: false })
 })
 
@@ -967,23 +988,36 @@ test('requests that waited for the start do nothing once the plugin is turned of
 
 // Starts with no settings file, so that bridge init takes the old copy's (see the top of this file); then the
 // second start, with Orca's settings as the first left them and one changed in Orca's settings since. `stop`
-// may give the worker to start first (withSettings), in place of main.
-async function handOver(stop: (host: any, off: () => void) => any, test: (handed: any, host: any, first: any) => Promise<void>) {
+// turns the first start off: with `off`, from the worker it gives to start (withSettings) in place of main, or
+// as the bridge action `at` starts. Each start is over once the bridge processes it ran have ended, so that
+// none still writes the settings file when the next step reads or replaces it.
+async function handOver(stop: (host: any, off: () => void) => { module?: any, at?: string }, test: (handed: any, host: any, first: any) => Promise<void>) {
+  const running: Promise<unknown>[] = []
+  let at: string | undefined
+  let off = () => {}
+  const bridge = bridged((action, child) => {
+    running.push(ended(child))
+    if (action === at) off()
+  })
+  const over = async () => {
+    while (running.length) await Promise.all(running.splice(0))
+  }
   const saved = await readFile(local).catch(() => null)
-  await rm(local, { force: true })
-  await rm(pending, { force: true })
   try {
+    await rm(local, { force: true })
+    await rm(pending, { force: true })
     const first = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
     let worker: any
-    let stopped = false
-    const module = stop(first, () => void worker?.deactivate().then(() => (stopped = true))) ?? main
+    off = () => void worker?.deactivate()
+    const turn = stop(first, off)
+    at = turn.at
     try {
-      worker = await mountWorker(module, { host: first })
-      await until(() => stopped)
+      worker = await mountWorker(turn.module ?? main, { host: first })
+      await assert.rejects(worker.request('state'), /turned off/) // Answered once the start has ended.
     } finally {
       await worker?.deactivate()
+      await over()
     }
-    await sleep(500)
     const handed = JSON.parse(await readFile(pending, 'utf8'))
     assert.equal(handed.values.skipApps, 'Code.exe')
     const given = Object.fromEntries(first.callsOf('settings.set').map(({ key, value }: any) => [key, value]))
@@ -1000,8 +1034,10 @@ async function handOver(stop: (host: any, off: () => void) => any, test: (handed
       await test(handed, second, first)
     } finally {
       await again.deactivate()
+      await over()
     }
   } finally {
+    bridge.restore()
     await rm(pending, { force: true })
     if (saved) await writeFile(local, saved)
     else await rm(local, { force: true })
@@ -1009,12 +1045,14 @@ async function handOver(stop: (host: any, off: () => void) => any, test: (handed
 }
 
 test('settings turned off while Orca gets them reach Orca at the next start', { timeout: 60000 }, async () => {
-  await handOver((_, off) => withSettings((settings) => ({
-    set: async (...args: any[]) => {
-      await settings.set(...args)
-      off() // After the first value.
-    }
-  })), async (handed, host, first) => {
+  await handOver((_, off) => ({
+    module: withSettings((settings) => ({
+      set: async (...args: any[]) => {
+        await settings.set(...args)
+        off() // After the first value.
+      }
+    }))
+  }), async (handed, host, first) => {
     assert.deepEqual(first.callsOf('settings.set').map(({ key }: any) => key), ['language']) // Nothing after it.
     assert.ok(!host.callsOf('settings.set').some(({ key }: any) => key === 'language')) // Orca has it already.
     assert.equal(handed.values.language, 'ko')
@@ -1022,18 +1060,9 @@ test('settings turned off while Orca gets them reach Orca at the next start', { 
 })
 
 test('settings turned off while bridge init runs reach Orca at the next start', { timeout: 60000 }, async () => {
-  let seen: any
-  try {
-    await handOver((host, off) => {
-      seen = watch(app, (_, name) => {
-        if (name === 'ask-popup.local.json') off()
-      })
-    }, async (handed) => {
-      assert.equal(handed.before, undefined) // Turned off before Orca's settings were read.
-    })
-  } finally {
-    seen?.close()
-  }
+  await handOver(() => ({ at: 'init' }), async (handed) => {
+    assert.equal(handed.before, undefined) // Turned off before Orca's settings were read.
+  })
 })
 
 // Turned off before Orca's settings were noted (while bridge init ran, or right after Orca's were read): the
@@ -1060,18 +1089,6 @@ test('settings handed over without what Orca had reach Orca although Orca gives 
     else await rm(local, { force: true })
   }
 })
-
-// The bridge actions the worker runs (plugin_bridge.py's argument), each told to `each` as it starts.
-const bridged = (each: (action: string) => void) => {
-  const real = childProcess.spawn
-  childProcess.spawn = ((command: string, args: string[] = [], ...rest: any[]) => {
-    const at = args.indexOf('plugin_bridge.py')
-    if (at >= 0) each(args[at + 1])
-    return (real as any)(command, args, ...rest)
-  }) as any
-  syncBuiltinESMExports() // main.mjs imported spawn by name.
-  return { restore: () => void (childProcess.spawn = real, syncBuiltinESMExports()) }
-}
 
 // Turned off when Orca's settings are read (applySettings) or when a bridge action starts: then none of the
 // actions in `never` runs, and no watcher or timer is started. A popup entry whose process is gone makes
