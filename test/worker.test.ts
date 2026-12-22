@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access, utimes } from 'node:fs/promises'
 import childProcess, { spawn } from 'node:child_process'
-import { watch } from 'node:fs'
+import { readFileSync, watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
 import { after, afterEach } from 'node:test'
@@ -408,6 +408,10 @@ test('a permission error outside Windows is named at once', { skip: process.plat
 // the log; the watcher and the timers would stay active.
 const local = join(app, 'ask-popup.local.json')
 const pending = join(app, 'orca-settings.pending.json') // The settings init took, until Orca has them all.
+// Orca's settings.get fills in these for the values never saved (pluginSettingDefaults in Orca); neither
+// orca/testing's mockHost nor scripts/orca_testing.mjs does, so a test that needs it gives them as saved.
+const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
+const defaults = Object.fromEntries(contributes.settings.filter((s: any) => s.default !== undefined).map((s: any) => [s.key, s.default]))
 const marked = ['.no_xwayland_notice', '.screen_state']
 const active = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout' || name === 'FSEventWrap').length
 async function nothingAfterOff() {
@@ -956,7 +960,7 @@ async function handOver(stop: (host: any, off: () => void) => void, test: (hande
   await rm(local, { force: true })
   await rm(pending, { force: true })
   try {
-    const first = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+    const first = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
     let worker: any
     let stopped = false
     stop(first, () => void worker?.deactivate().then(() => (stopped = true)))
@@ -970,7 +974,7 @@ async function handOver(stop: (host: any, off: () => void) => void, test: (hande
     const handed = JSON.parse(await readFile(pending, 'utf8'))
     assert.equal(handed.values.skipApps, 'Code.exe')
     const given = Object.fromEntries(first.callsOf('settings.set').map(({ key, value }: any) => [key, value]))
-    const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...given, skipApps: 'notepad.exe' } })
+    const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults, ...given, skipApps: 'notepad.exe' } })
     const again = await mountWorker(main, { host: second })
     try {
       assert.equal(((await again.request('state')) as any).problem, '')
@@ -1016,6 +1020,31 @@ test('settings turned off while bridge init runs reach Orca at the next start', 
     })
   } finally {
     seen?.close()
+  }
+})
+
+// Turned off before Orca's settings were noted (while bridge init ran, or right after Orca's were read): the
+// next start finds no `before`, while Orca gives its defaults for the values never saved.
+test('settings handed over without what Orca had reach Orca although Orca gives its defaults', { timeout: 60000 }, async () => {
+  const saved = await readFile(local).catch(() => null)
+  await mkdir(app, { recursive: true })
+  await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+  await writeFile(pending, JSON.stringify({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old' }))
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults, focusApp: 'Code' } }) // Changed in Orca's settings.
+  const worker = await mountWorker(main, { host })
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set'), [{ key: 'language', value: 'ko' }, { key: 'skipApps', value: 'Code.exe' }])
+    const file = JSON.parse(await readFile(local, 'utf8'))
+    assert.equal(file.LANGUAGE, 'ko')
+    assert.deepEqual(file.SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['Code'])
+    assert.equal(file.FOCUS_APP, 'Code') // Not overwritten, and saved.
+    assert.equal(await exists(pending), false)
+  } finally {
+    await worker.deactivate()
+    await rm(pending, { force: true })
+    if (saved) await writeFile(local, saved)
+    else await rm(local, { force: true })
   }
 })
 

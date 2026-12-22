@@ -24,6 +24,7 @@ const LIVE = join(APP, 'live')
 const HISTORY = join(APP, 'history')
 // The settings bridge init took from an older copy, until Orca has them all (see activate).
 const PENDING = join(APP, 'orca-settings.pending.json')
+const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
 const POLL_MS = 2000
 const BEAT_MS = 5000 // How often the hooks hear that the plugin is on (see lifecycle.py).
 const ASK_MS = 1000 // How often Orca's record of the chats is asked for waiting questions (well under 1 ms each).
@@ -375,6 +376,12 @@ async function readHistory() {
   return found.filter(Boolean)
 }
 
+/** Each setting's default in orca-plugin.json: what Orca's settings.get gives for a value never saved. */
+async function defaults() {
+  const { contributes } = JSON.parse(await readFile(MANIFEST, 'utf8'))
+  return Object.fromEntries(contributes.settings.filter((s) => s.default !== undefined).map((s) => [s.key, s.default]))
+}
+
 const stops = []
 
 export default async function activate(orca) {
@@ -484,8 +491,9 @@ export default async function activate(orca) {
     // init saves the settings it takes from an older copy and returns them only once, so they wait in PENDING
     // until Orca has them all: turned off or ended before then, the next start gives Orca the rest. A value
     // that is no longer what Orca had before (changed in Orca's settings since) is not overwritten, and so
-    // comes into the file with applySettings. Turned off before Orca's values were read, they are not known:
-    // only the values Orca does not have at all are given then.
+    // comes into the file with applySettings. Turned off before Orca's values were noted, they are not known:
+    // Orca's settings.get fills in the default from orca-plugin.json for each value never saved, so a value
+    // that is still the default, or that Orca does not have at all, is taken as not changed then.
     const started = await bridge('init')
     if (started.values) await writeFile(PENDING, JSON.stringify({ values: started.values, from: started.from }))
     if (off()) return
@@ -498,9 +506,11 @@ export default async function activate(orca) {
         await writeFile(PENDING, JSON.stringify(pending))
         if (off()) return
       }
-      const before = pending.before ?? {}
+      const before = pending.before ?? await defaults()
+      if (off()) return
+      const unchanged = (key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
       for (const [key, value] of Object.entries(pending.values)) {
-        if (!isDeepStrictEqual(now[key], before[key])) continue
+        if (!unchanged(key)) continue
         await orca.settings.set(key, value)
         if (off()) return
       }
