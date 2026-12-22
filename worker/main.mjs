@@ -144,27 +144,37 @@ export async function popup(mode, input, stillWaiting = () => true) {
 
 export const appFiles = { cp, rename } // The tests make the copy fail the way Windows does.
 
+const partOf = (name) => join(APP, `${name}.part`)
+
 /**
- * Copies the popup into APP, once. Each file goes to a temporary name first and then takes the
- * real one (as ensureWebView does), so a failed copy leaves the old file in place. Files already
- * put in place (done) are not copied again on the next try.
+ * Copies the popup into APP, once. Every file is copied to a temporary name first, and only when all
+ * are there do they take the real names, so a failed or stopped copy leaves the old files in place and
+ * old and new are not mixed. Files already copied (copy.ready) or put in place (copy.done) are not
+ * copied again on the next try, and putting them in place goes on from the file that was held.
  */
-async function copyOnce(done) {
+async function copyOnce(copy, signal) {
   await mkdir(LIVE, { recursive: true })
   await mkdir(HISTORY, { recursive: true })
-  for (const name of await readdir(SOURCE)) {
-    // live and history are this machine's records, never part of the app.
-    if (name === '__pycache__' || name === 'wv2' || name === 'live' || name === 'history' || name.startsWith('test_')) continue
-    if (done.has(name)) continue
-    const part = join(APP, `${name}.part`)
+  // live and history are this machine's records, never part of the app.
+  const names = (await readdir(SOURCE)).filter((name) =>
+    !(name === '__pycache__' || name === 'wv2' || name === 'live' || name === 'history' || name.startsWith('test_')))
+  for (const name of names) {
+    if (copy.done.has(name) || copy.ready.has(name)) continue
     try {
-      await appFiles.cp(join(SOURCE, name), part, { recursive: true })
-      await appFiles.rename(part, join(APP, name))
+      await appFiles.cp(join(SOURCE, name), partOf(name), { recursive: true })
     } catch (error) {
-      await rm(part, { recursive: true, force: true }).catch(() => {})
+      await rm(partOf(name), { recursive: true, force: true }).catch(() => {})
       throw error
     }
-    done.add(name)
+    copy.ready.add(name)
+    signal.throwIfAborted()
+  }
+  copy.placing = true
+  for (const name of names) {
+    if (copy.done.has(name)) continue
+    await appFiles.rename(partOf(name), join(APP, name))
+    copy.ready.delete(name)
+    copy.done.add(name)
   }
 }
 
@@ -177,18 +187,28 @@ export const copyAgain = (error, platform = process.platform) =>
 
 /**
  * Copies the popup into APP, again while a file there is held (copyAgain). Any other error ends it at
- * once, and so does turning the plugin off (signal).
+ * once, and so does turning the plugin off (signal). The temporary files left are removed then.
+ * Turned off while files are taking their real names, the rest are put in place once more first:
+ * stopping there would leave old and new files mixed, the one thing copying in two steps is for.
  */
 async function copyApp(signal) {
-  const done = new Set()
-  for (let tries = 1; ; tries++) {
-    signal.throwIfAborted()
-    try {
-      return await copyOnce(done)
-    } catch (error) {
-      if (!copyAgain(error) || tries >= COPY_TRIES) throw error
+  const copy = { done: new Set(), ready: new Set(), placing: false }
+  try {
+    for (let tries = 1; ; tries++) {
+      signal.throwIfAborted()
+      try {
+        return await copyOnce(copy, signal)
+      } catch (error) {
+        if (!copyAgain(error) || tries >= COPY_TRIES) throw error
+      }
+      await wait(COPY_WAIT_MS, undefined, { signal })
     }
-    await wait(COPY_WAIT_MS, undefined, { signal })
+  } catch (error) {
+    if (signal.aborted && copy.placing) {
+      for (const name of copy.ready) await appFiles.rename(partOf(name), join(APP, name)).then(() => copy.ready.delete(name), () => {})
+    }
+    for (const name of copy.ready) await rm(partOf(name), { recursive: true, force: true }).catch(() => {})
+    throw error
   }
 }
 

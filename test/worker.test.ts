@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access } from 'node:f
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import { after } from 'node:test'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
 // Everything happens in a temporary folder: never the person's popup or Claude Code settings.
@@ -469,6 +469,102 @@ test('a file held when it is put in place is tried again', { timeout: 60000 }, a
     main.appFiles.rename = real
     await worker.deactivate()
   }
+})
+
+// Every file is copied under a temporary name before any takes its real name: a stop halfway mixes no old and new files.
+const steps = () => {
+  const real = { ...main.appFiles }
+  const done: string[] = []
+  main.appFiles.cp = async (from: string, ...rest: any[]) => {
+    done.push(`cp ${basename(from)}`)
+    return real.cp(from, ...rest)
+  }
+  main.appFiles.rename = async (from: string, ...rest: any[]) => {
+    done.push(`rename ${basename(from)}`)
+    return real.rename(from, ...rest)
+  }
+  return { done, real, restore: () => void Object.assign(main.appFiles, real) }
+}
+
+test('every file is copied before any takes its real name', { timeout: 60000 }, async () => {
+  const log = steps()
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    const first = log.done.findIndex((step) => step.startsWith('rename'))
+    assert.ok(first > 1, log.done.join())
+    assert.ok(log.done.slice(first).every((step) => step.startsWith('rename')), log.done.join())
+    assert.equal(log.done.length, first * 2)
+  } finally {
+    log.restore()
+    await worker.deactivate()
+  }
+})
+
+test('a copy that fails partway puts no file in place', { timeout: 60000 }, async () => {
+  const log = steps()
+  let calls = 0
+  const cp = main.appFiles.cp
+  main.appFiles.cp = async (...args: any[]) => {
+    if (++calls === 3) throw Object.assign(new Error('ENOENT: made up for the test'), { code: 'ENOENT' })
+    return cp(...args)
+  }
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.match(((await worker.request('state')) as any).problem, /^ENOENT/)
+    assert.deepEqual(log.done.filter((step) => step.startsWith('rename')), [])
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    log.restore()
+    await worker.deactivate()
+  }
+})
+
+test('turning the plugin off while copying puts no file in place', { timeout: 60000 }, async () => {
+  const log = steps()
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let calls = 0
+  const cp = main.appFiles.cp
+  main.appFiles.cp = async (...args: any[]) => {
+    if (++calls === 2) await gate
+    return cp(...args)
+  }
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    await until(() => calls === 2)
+  } finally {
+    await worker.deactivate()
+  }
+  release()
+  await sleep(1000)
+  log.restore()
+  assert.deepEqual(log.done.filter((step) => step.startsWith('rename')), [])
+  assert.deepEqual(await leftovers(), [])
+})
+
+test('turning the plugin off while a file is held puts the rest in place once', { timeout: 60000 }, async () => {
+  let held = 0
+  const rename = main.appFiles.rename
+  main.appFiles.rename = async (...args: any[]) => {
+    if (++held === 1) throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    return rename(...args)
+  }
+  const log = steps() // Counts the held try too.
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    await until(() => held === 1)
+  } finally {
+    await worker.deactivate() // While copyApp waits to try again.
+  }
+  await sleep(1000)
+  log.restore()
+  main.appFiles.rename = rename
+  const copied = log.done.filter((step) => step.startsWith('cp')).map((step) => step.slice(3))
+  const renamed = log.done.filter((step) => step.startsWith('rename')).map((step) => step.slice(7))
+  assert.equal(renamed[0], renamed[1], renamed.join()) // The held one first, once more.
+  assert.deepEqual(renamed.slice(1).map((name) => name.replace(/\.part$/, '')), copied)
+  assert.deepEqual(await leftovers(), [])
 })
 
 // Turned off while the start still waited: nothing may run afterwards, so Orca's settings are never read.
