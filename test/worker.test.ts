@@ -1,7 +1,8 @@
 import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access, utimes } from 'node:fs/promises'
-import { spawn } from 'node:child_process'
+import childProcess, { spawn } from 'node:child_process'
 import { watch } from 'node:fs'
 import { homedir } from 'node:os'
+import { syncBuiltinESMExports } from 'node:module'
 import { after } from 'node:test'
 import { basename, join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
@@ -544,6 +545,30 @@ test('every file is copied before any takes its real name', { timeout: 60000 }, 
   }
 })
 
+// A real copy can stop partway through a file, as on a full disk: the part already written goes too.
+test('a copy that fails within a file leaves no temporary file', { timeout: 60000 }, async () => {
+  const real = main.appFiles.cp
+  let calls = 0
+  main.appFiles.cp = async (from: string, to: string, ...rest: any[]) => {
+    if (++calls === 2) {
+      await writeFile(to, 'half')
+      throw Object.assign(new Error('ENOSPC: made up for the test'), { code: 'ENOSPC' })
+    }
+    return real(from, to, ...rest)
+  }
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      assert.match(((await worker.request('state')) as any).problem, /^ENOSPC/)
+      assert.deepEqual(await leftovers(), [])
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    main.appFiles.cp = real
+  }
+})
+
 test('a copy that fails partway puts no file in place', { timeout: 60000 }, async () => {
   const log = steps()
   let calls = 0
@@ -897,7 +922,7 @@ test('requests that waited for the start do nothing once the plugin is turned of
 
 // Starts with no settings file, so that bridge init takes the old copy's (see the top of this file); then the
 // second start, with Orca's settings as the first left them and one changed in Orca's settings since.
-async function handOver(stop: (host: any, off: () => void) => void, test: (handed: any, host: any) => Promise<void>) {
+async function handOver(stop: (host: any, off: () => void) => void, test: (handed: any, host: any, first: any) => Promise<void>) {
   const saved = await readFile(local).catch(() => null)
   await rm(local, { force: true })
   await rm(pending, { force: true })
@@ -925,7 +950,7 @@ async function handOver(stop: (host: any, off: () => void) => void, test: (hande
       assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['notepad']) // ...and saved.
       for (const [key, value] of Object.entries(handed.values)) if (key !== 'skipApps') assert.deepEqual(now[key], value, key)
       assert.equal(await exists(pending), false)
-      await test(handed, second)
+      await test(handed, second, first)
     } finally {
       await again.deactivate()
     }
@@ -943,7 +968,8 @@ test('settings turned off while Orca gets them reach Orca at the next start', { 
       await set(...args)
       off() // After the first value.
     }
-  }, async (handed, host) => {
+  }, async (handed, host, first) => {
+    assert.deepEqual(first.callsOf('settings.set').map(({ key }: any) => key), ['language']) // Nothing after it.
     assert.ok(!host.callsOf('settings.set').some(({ key }: any) => key === 'language')) // Orca has it already.
     assert.equal(handed.values.language, 'ko')
   })
@@ -962,6 +988,72 @@ test('settings turned off while bridge init runs reach Orca at the next start', 
   } finally {
     seen?.close()
   }
+})
+
+// The bridge actions the worker runs (plugin_bridge.py's argument), each told to `each` as it starts.
+const bridged = (each: (action: string) => void) => {
+  const real = childProcess.spawn
+  childProcess.spawn = ((command: string, args: string[] = [], ...rest: any[]) => {
+    const at = args.indexOf('plugin_bridge.py')
+    if (at >= 0) each(args[at + 1])
+    return (real as any)(command, args, ...rest)
+  }) as any
+  syncBuiltinESMExports() // main.mjs imported spawn by name.
+  return { restore: () => void (childProcess.spawn = real, syncBuiltinESMExports()) }
+}
+
+// Turned off when Orca's settings are read (applySettings) or when a bridge action starts: then none of the
+// actions in `never` runs, and no watcher or timer is started. A popup entry whose process is gone makes
+// refresh run the bridge's prune.
+async function stopAt(when: { get?: boolean, action?: string }, never: string[]) {
+  await rm(pending, { force: true })
+  const live = join(app, 'live')
+  await mkdir(live, { recursive: true })
+  const dead = join(live, 'off-check.json')
+  await writeFile(dead, JSON.stringify({ id: 'off-check', pid: 999999, created: 1 }))
+  let worker: any
+  let stopped = false
+  let after: string[] | null = null
+  const off = () => {
+    if (after) return
+    after = []
+    setImmediate(() => void worker.deactivate().then(() => (stopped = true)))
+  }
+  const bridge = bridged((action) => {
+    after?.push(action)
+    if (action === when.action) off()
+  })
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  const get = host.settings.get
+  host.settings.get = async () => {
+    const found = await get()
+    if (when.get) off()
+    return found
+  }
+  const before = active()
+  try {
+    worker = await mountWorker(main, { host })
+    await until(() => stopped)
+    await sleep(2000)
+    assert.deepEqual(after!.filter((action) => never.includes(action)), [], after!.join())
+    assert.ok(active() <= before, 'a watcher or a timer was started')
+  } finally {
+    bridge.restore()
+    await worker?.deactivate()
+    await rm(dead, { force: true })
+  }
+}
+
+test('turning the plugin off while the settings are applied reads no hooks after it', { timeout: 60000 }, async () => {
+  await stopAt({ get: true }, ['hooks', 'prune'])
+})
+
+test('turning the plugin off while the hooks are read reads no popups after it', { timeout: 60000 }, async () => {
+  await stopAt({ action: 'hooks' }, ['prune'])
+})
+
+test('turning the plugin off while the popups are read starts no watcher after it', { timeout: 60000 }, async () => {
+  await stopAt({ action: 'prune' }, [])
 })
 
 test('turning the plugin off during the first beat starts nothing', { timeout: 60000 }, async () => {
