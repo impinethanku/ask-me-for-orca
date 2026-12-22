@@ -25,6 +25,7 @@ CHECK_SEC = 0.25  # How often the cheap checks run: the records' times and sizes
 READ_GAP_SEC = 0.5  # Least time between reads while Orca keeps writing: a read of a real record takes about 10 ms.
 DWELL_SEC = 0.5  # How long the chat has to stay open, with Orca in front, before the popup closes.
 BEHIND_SEC = 1.0  # Orca is behind another app: ask for the front window less often.
+BEHIND_MAX_SEC = 10.0  # On macOS and Linux that gap grows to a tenth of the time behind, up to this.
 FRONT_FIRST = os.name == "nt"  # The front window is one cheap call on Windows; on macOS and Linux it starts processes.
 
 
@@ -163,6 +164,7 @@ class Watch:
         self.chat, self.in_front, self.folder = usable(chat), in_front, folder
         self.due = 0.0
         self.since = None
+        self.away = None  # When Orca was last found behind with the chat open (macOS and Linux).
         self.front = False  # Orca was in front at the last ask (Windows).
         self.read, self.read_at, self.open = object(), float("-inf"), False  # Files when last read, when, result.
 
@@ -191,10 +193,11 @@ class Watch:
         if came or files != self.read and now - self.read_at >= READ_GAP_SEC:
             self.read, self.read_at, self.open = files, now, showing(self.chat, self.folder)
         if not self.open:
-            self.since = None
+            self.since = self.away = None
             return False
         if not FRONT_FIRST and not self.in_front():
             return self.behind(now)
+        self.away = None
         if files != self.read:
             return False  # Orca wrote since the last read: the chat may be gone, so wait for the next read.
         if self.since is None:
@@ -203,5 +206,11 @@ class Watch:
 
     def behind(self, now):
         self.since = None
-        self.due = now + BEHIND_SEC
+        if FRONT_FIRST:
+            self.due = now + BEHIND_SEC
+            return False
+        # Each ask starts two processes, and a folded popup can wait for hours: the longer Orca stays behind, the
+        # less often it is asked, at the cost of closing a little later after coming back.
+        self.away = now if self.away is None else self.away
+        self.due = now + min(BEHIND_MAX_SEC, max(BEHIND_SEC, (now - self.away) / 10))
         return False

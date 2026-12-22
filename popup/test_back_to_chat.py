@@ -398,6 +398,36 @@ class WatchCostTests(unittest.TestCase):
                 self.reads = self.asks = 0
                 self.assert_cost(windows, True, written, reads, 0)
 
+    def test_orca_behind_with_the_chat_open(self):
+        """macOS and Linux ask for the front window while the chat is open: once a second was 1200 processes."""
+        make_record(self.folder, "chat-a")
+        for written in (False, True):
+            with self.subTest(written=written):
+                self.reads = self.asks = 0
+                self.assert_cost(False, False, written, 100, 200)
+
+    def test_coming_back_after_an_hour_behind_closes_in_time(self):
+        make_record(self.folder, "chat-a")
+        front = False
+
+        def in_front():
+            self.asks += 1
+            return front
+        with patch.object(orca_tab, "FRONT_FIRST", False):
+            watch = orca_tab.Watch("chat-a", in_front, self.folder)
+            step = 0
+            while step < 3600 * 10 or self.asks == asked:  # Come back just after an ask: the longest wait.
+                asked = self.asks
+                self.assertFalse(watch.back(step / 10))
+                step += 1
+            front, back, closed = True, step / 10, None
+            while closed is None and step / 10 < back + 30:
+                if watch.back(step / 10):
+                    closed = step / 10
+                step += 1
+        self.assertIsNotNone(closed)
+        self.assertLessEqual(closed - back, orca_tab.BEHIND_MAX_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC)
+
 
 class FakeWindow:
     """Stands in for the popup window process: shows nothing and ends by itself after `life` seconds."""
