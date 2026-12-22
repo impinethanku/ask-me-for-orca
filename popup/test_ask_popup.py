@@ -148,6 +148,32 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises(ask_config.SettingError):  # A switch that is on needs a time.
                     ask_settings.from_form(dict(raw, IDLE_SKIP_on=True, IDLE_SKIP="0"), "en")
 
+    def test_switch_for_other_chats_in_orca_is_on_unless_turned_off(self):
+        import ask_settings
+        with tempfile.TemporaryDirectory() as directory:
+            local, old = Path(directory, "test-settings.json"), Path(directory, "old", "ask-popup.local.json")
+            old.parent.mkdir()
+            old.write_text('{"WAIT_SEC": 200, "SKIP_FRONT": ["orca"]}', encoding="utf-8")  # Saved before the switch.
+            with patch.object(ask_config, "LOCAL", local), patch.object(ask_config, "HERE", local.parent), \
+                    patch.object(plugin_bridge.opencode, "refresh", lambda: None), \
+                    patch.object(plugin_bridge.manage_hooks, "status", lambda _: {"others": [str(old.with_name("ask_popup.py"))]}):
+                # An older Ask Me copy's settings, taken over on the first start, read as on.
+                self.assertTrue(plugin_bridge.init({})["values"]["orcaOtherChats"])
+                local.write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
+                self.assertTrue(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+                self.assertTrue(plugin_bridge.apply({})["values"]["orcaOtherChats"])
+                self.assertFalse(plugin_bridge.apply({"orcaOtherChats": False})["values"]["orcaOtherChats"])
+                self.assertFalse(json.loads(local.read_text(encoding="utf-8"))["ORCA_OTHER_CHATS"])
+                self.assertFalse(plugin_bridge.apply({"language": "ko"})["values"]["orcaOtherChats"])  # Orca without it.
+                # The settings window doesn't show the switch, so saving there keeps it as it was.
+                raw = ask_settings.to_form(ask_config.load()[0])
+                raw.pop("ORCA_OTHER_CHATS")
+                ask_config.save_values(ask_settings.from_form(raw, "en"))
+                self.assertFalse(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+                self.assertTrue(plugin_bridge.apply({"orcaOtherChats": True})["values"]["orcaOtherChats"])
+                ask_config.save_values(ask_settings.from_form(raw, "en"))
+                self.assertTrue(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+
     def test_hook_status_finds_other_copies(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory, "settings.json")

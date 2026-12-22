@@ -270,6 +270,9 @@ def from_form(raw, language):
     else:
         values["SKIP_WORDS"] = current["SKIP_WORDS"]
     values["SKIP_WORDS_ON"] = raw["SKIP_WORDS_ON"] is True if "SKIP_WORDS_ON" in raw else current["SKIP_WORDS_ON"]
+    # Only Orca's settings and the panel show this switch; the settings window keeps what is saved.
+    values["ORCA_OTHER_CHATS"] = (raw["ORCA_OTHER_CHATS"] is True if "ORCA_OTHER_CHATS" in raw
+                                  else current["ORCA_OTHER_CHATS"])
     focus = app_name(str(raw.get("FOCUS_APP", "")))
     if BAD_NAME.search(focus) or ":" in focus:
         errors.setdefault("FOCUS_APP", text["err_app"].format(item=focus))

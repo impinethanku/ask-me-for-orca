@@ -576,9 +576,25 @@ def started(live_id):
     return live.path(live_id, "typing").exists() or live.path(live_id, "hold").exists()
 
 
-def orca_in_front():
+def orca_in_front(front=None):
     """Orca is the front window. front_exe() gives orca.exe on Windows, Orca on macOS and orca on Linux."""
-    return re.sub(r"(?i)\.exe$", "", front_exe()) == "orca"
+    return re.sub(r"(?i)\.exe$", "", front_exe() if front is None else front) == "orca"
+
+
+def other_chat_open(front, chat):
+    """Orca is in front with a chat open that is surely not the one that asked, and the switch says to ask then.
+    One read of Orca's record. No chat id (an agent in a terminal), a group room, a tab that isn't a chat (open_chat
+    gives "") and any problem reading are "not known": the popup stays back as before."""
+    chat = orca_tab.usable(chat)
+    if not config["ORCA_OTHER_CHATS"] or not chat or not orca_in_front(front):
+        return False
+    try:
+        db = orca_tab.state_db()
+        shown = orca_tab.open_chat(db) if db else ""
+    except Exception as error:
+        log(f"{mode} open chat not known: {error!r}")
+        return False
+    return bool(shown) and shown != chat
 
 
 def ui_page(spec):
@@ -852,14 +868,14 @@ def show(spec, session, away=True):
         log(f"{mode} skipped after inactivity")
         board_put(spec, False)
         return None
+    chat =data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
     front = front_exe()
-    if front in {name.casefold() for name in config["SKIP_FRONT"]}:
+    if front in {name.casefold() for name in config["SKIP_FRONT"]} and not other_chat_open(front, chat):
         log(f"{mode} skipped in configured foreground app")
         board_put(spec, False)
         return None
     if config["SKIP_FRONT"]:
         log(f"{mode} showing, foreground app: {front or 'unknown'}")
-    chat =data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
     terminal = data.get("terminal") or ""
     spec = popup_spec(config, spec, data.get("who") or project_name(), asker_color(), away)
     spec["chat_id"] = chat or ""  # run_ui closes the popup when the user opens this chat in Orca.

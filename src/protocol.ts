@@ -12,6 +12,7 @@ export type Settings = {
   language: string
   paused: boolean
   skipApps: string
+  orcaOtherChats: boolean
   skipFolders: string
   skipWordsOn: boolean
   skipWords: string

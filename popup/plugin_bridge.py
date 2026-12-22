@@ -36,14 +36,15 @@ def claude_settings():
 
 def to_plugin(config):
     return {"language": config["LANGUAGE"], "paused": ask_settings.OFF.exists(),
-            "skipApps": "\n".join(config["SKIP_FRONT"]), "skipFolders": "\n".join(config["SKIP_CWD"]),
+            "skipApps": "\n".join(config["SKIP_FRONT"]), "orcaOtherChats": config["ORCA_OTHER_CHATS"],
+            "skipFolders": "\n".join(config["SKIP_CWD"]),
             "skipWordsOn": config["SKIP_WORDS_ON"], "skipWords": "\n".join(config["SKIP_WORDS"]),
             "focusApp": config["FOCUS_APP"], "awaySkipSeconds": config["IDLE_SKIP"],
             "awayCloseSeconds": config["AWAY_SEC"], "popupSeconds": config["WAIT_SEC"],
             "imageFolder": config["ATTACH_DIR"]}
 
 
-FIELDS = {"SKIP_FRONT": "skipApps", "SKIP_CWD": "skipFolders", "SKIP_WORDS": "skipWords", "FOCUS_APP": "focusApp",
+FIELDS = {"SKIP_FRONT": "skipApps", "ORCA_OTHER_CHATS": "orcaOtherChats", "SKIP_CWD": "skipFolders", "SKIP_WORDS": "skipWords", "FOCUS_APP": "focusApp",
           "IDLE_SKIP": "awaySkipSeconds", "AWAY_SEC": "awayCloseSeconds", "WAIT_SEC": "popupSeconds",
           "ATTACH_DIR": "imageFolder"}
 

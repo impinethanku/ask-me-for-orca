@@ -616,5 +616,71 @@ class PopupTests(unittest.TestCase):
             self.assertIsNone(ask_popup.run_ui({**spec, "chat_id": "chat-a"}))
 
 
+class OtherChatTests(unittest.TestCase):
+    """Orca on the skip list and in front: a question from a chat other than the open one still pops up. Each test
+    asks each kind once: a Claude Code question, a reply that ends in a question, another agent's and OpenCode's."""
+    setUp, hook = PopupTests.setUp, PopupTests.hook
+    KINDS = (("pre", PopupTests.PRE), ("stop", PopupTests.STOP), ("ask", PopupTests.OTHER), ("ask", PopupTests.OPENCODE))
+
+    def shown(self, chat="chat-a", terminal=""):
+        started = []
+
+        class Window(FakeWindow):
+            life = 0.2
+
+            def __init__(window, *args, **kwargs):
+                started.append(1)
+                FakeWindow.__init__(window, *args, **kwargs)
+        result = []
+        for mode, data in self.KINDS:
+            started.clear()
+            data = {**data, "chat": chat, "terminal": terminal} if mode == "ask" else data
+            with patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": chat}):
+                self.assertEqual(self.hook(mode, data, Window)[0], 0)
+            result.append(bool(started))
+        return result
+
+    def setup_orca_skipped(self):
+        self.config["SKIP_FRONT"] = [self.front]
+
+    def test_a_question_from_another_chat_pops_up(self):
+        self.setup_orca_skipped()
+        make_record(self.orca, "chat-b")
+        self.assertEqual(self.shown(), [True] * 4)
+
+    def test_a_question_from_the_chat_open_stays(self):
+        self.setup_orca_skipped()
+        make_record(self.orca, "chat-a")
+        self.assertEqual(self.shown(), [False] * 4)
+
+    def test_a_tab_that_is_not_a_chat_or_no_record_stays(self):
+        self.setup_orca_skipped()
+        self.assertEqual(self.shown(), [False] * 4)  # No record.
+        make_record(self.orca, "chat-b", parts={key("tabGroups", BOT): [{"id": "group-1", "activeTabId": "terminal-1"}]})
+        self.assertEqual(self.shown(), [False] * 4)
+
+    def test_no_chat_id_or_a_group_room_stays(self):
+        self.setup_orca_skipped()
+        make_record(self.orca, "chat-b")
+        self.assertEqual(self.shown("", "pty-1"), [False] * 4)  # An agent in a terminal.
+        self.assertEqual(self.shown(orca_tab.GROUP_CHAT + "x"), [False] * 4)
+
+    def test_the_switch_off_keeps_every_question_in_orca(self):
+        self.setup_orca_skipped()
+        self.config["ORCA_OTHER_CHATS"] = False
+        make_record(self.orca, "chat-b")
+        self.assertEqual(self.shown(), [False] * 4)
+
+    def test_orca_not_on_the_list_always_pops_up(self):
+        make_record(self.orca, "chat-a")
+        self.assertEqual(self.shown(), [True] * 4)
+
+    def test_another_app_on_the_list_in_front_stays(self):
+        make_record(self.orca, "chat-b")
+        self.front = "code.exe" if os.name == "nt" else "code"
+        self.config["SKIP_FRONT"] = ["orca.exe" if os.name == "nt" else "orca", self.front]
+        self.assertEqual(self.shown(), [False] * 4)
+
+
 if __name__ == "__main__":
     unittest.main()

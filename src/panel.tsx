@@ -195,6 +195,7 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
             ) : null}
           </Stack>
         </Field>
+        <Switch label={t.orcaOtherChats} checked={v.orcaOtherChats} onChange={(on) => put('orcaOtherChats', on)} />
         <Field label={t.skipFolders} description={t.foldersHelp} error={f.errors.skipFolders}>
           <Textarea label={t.skipFolders} labelHidden rows={3} value={v.skipFolders} onChange={(x) => put('skipFolders', x)} />
         </Field>

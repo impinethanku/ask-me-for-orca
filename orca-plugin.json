@@ -87,6 +87,13 @@
         "default": "orca.exe"
       },
       {
+        "key": "orcaOtherChats",
+        "title": "Still ask about other chats while I'm in Orca",
+        "description": "When Orca is in the list above, a question from a chat other than the one open in Orca still pops up.",
+        "type": "boolean",
+        "default": true
+      },
+      {
         "key": "skipFolders",
         "title": "No popup from these folders",
         "description": "One per line. Matches any session whose folder path contains the text.",
