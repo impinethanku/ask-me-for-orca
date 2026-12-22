@@ -135,6 +135,42 @@ class RecordTests(unittest.TestCase):
             db.write_bytes(b"not sqlite at all" * 100)
             self.assertFalse(orca_tab.showing("chat-a", self.folder))
 
+    def test_any_shape_of_value_is_not_known(self):
+        cases = {
+            "worktree is an object": {key("activeWorktreeId"): {"id": "x"}},
+            "workspace key is a list": {key("activeWorkspaceKey"): ["x"]},
+            "one is an object, the other not written": {key("activeWorktreeId"): {"id": BOT}, key("activeWorkspaceKey"): None},
+            "one is a number": {key("activeWorkspaceKey"): 7},
+        }
+        for name, parts in cases.items():
+            with self.subTest(name):
+                db = make_record(self.folder, "chat-a", parts=parts)
+                self.assertEqual(orca_tab.open_chat(db), "")
+                self.assertFalse(orca_tab.showing("chat-a", self.folder))
+        with self.subTest("nested too deep to read"):
+            db = make_record(self.folder, "chat-a")
+            with sqlite3.connect(db) as connection:
+                connection.execute("UPDATE profile_state_document_parts SET payload = ? WHERE part_key = ?",
+                                   ("[" * 100000, key("tabGroups", BOT)))
+                connection.execute("INSERT INTO profile_state_document_parts VALUES ('workspaceSession', ?, '1')",
+                                   ("[" * 100000,))
+            connection.close()
+            self.assertEqual(orca_tab.open_chat(db), "")
+        with self.subTest("a key that is not text"):
+            db = make_record(self.folder, "chat-a")
+            with sqlite3.connect(db) as connection:
+                connection.execute("INSERT INTO profile_state_document_parts VALUES ('workspaceSession', ?, '1')", (b"\xff",))
+            connection.close()
+            self.assertEqual(orca_tab.open_chat(db), "chat-a")
+
+    def test_a_folder_that_cannot_be_a_path_is_not_known(self):
+        self.assertIsNone(orca_tab.state_db("bad\0folder"))
+        self.assertFalse(orca_tab.showing("chat-a", "bad\0folder"))
+        env = {k: v for k, v in os.environ.items() if k != "ORCA_USER_DATA_PATH"}
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(lifecycle, "read_alive", return_value={"profile": "bad\0folder"}):  # The worker's own file.
+            self.assertFalse(orca_tab.showing("chat-a"))
+
     def test_the_profile_written_last_is_the_one_in_use(self):
         old = make_record(self.folder, "chat-a", profile="work")
         new = make_record(self.folder, "chat-b", profile="home")
@@ -229,6 +265,13 @@ class WatchTests(unittest.TestCase):
         for step in range(30):
             self.assertFalse(watch.back(step / 10))
         self.assertEqual(self.asked, 0)
+
+    def test_a_problem_while_watching_keeps_the_popup(self):
+        def broken(*args):
+            raise TypeError("unhashable type: 'dict'")
+        with patch.object(orca_tab, "showing", broken):
+            self.assertFalse(orca_tab.Watch("chat-a", self.in_front).back(1.0))
+        self.assertFalse(orca_tab.Watch("chat-a", broken).back(1.0))
 
     def test_no_chat_reads_nothing(self):
         with patch.object(orca_tab, "showing", side_effect=AssertionError("read")):
@@ -404,6 +447,12 @@ class PopupTests(unittest.TestCase):
         with patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": ""}):
             self.assert_stays("pre", self.PRE)  # A Claude Code outside Orca's chats.
         self.assert_stays("ask", {**self.OTHER, "chat": "", "terminal": "pty-1"})  # An agent in a terminal.
+
+    def test_a_record_of_another_shape_keeps_the_popup(self):
+        for parts in ({key("activeWorktreeId"): {"id": "x"}}, {key("activeWorkspaceKey"): ["x"]}):
+            with self.subTest(parts=parts):
+                make_record(self.orca, "chat-a", parts=parts)
+                self.assert_stays("pre", self.PRE)
 
     def test_settings_and_preview_never_watch(self):
         make_record(self.orca, "chat-a")

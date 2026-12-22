@@ -46,7 +46,7 @@ def written(db):
     for path in (db, db.with_name(db.name + "-wal")):
         try:
             times.append(path.stat().st_mtime)
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a folder name with a NUL in it.
             pass
     return max(times) if times else None
 
@@ -56,7 +56,7 @@ def state_db(folder=None):
     there within a moment of every switch, and a profile nobody is looking at is not written."""
     try:
         found = [(written(db), db) for db in Path(folder or data_folder(), "profiles").glob("*/profile-state.db")]
-    except OSError:
+    except (OSError, ValueError):
         return None
     found = [(when, db) for when, db in found if when is not None]
     return max(found)[1] if found else None
@@ -85,7 +85,7 @@ def open_chat(db):
                                              "WHERE domain = 'workspaceSession'"):
                 try:
                     name = parsed(key)
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError, TypeError, RecursionError):
                     continue
                 if isinstance(name, list) and name and all(isinstance(part, str) for part in name):
                     keys[tuple(name)] = key
@@ -98,7 +98,10 @@ def open_chat(db):
                                          "WHERE domain = 'workspaceSession' AND part_key = ?", (key,)).fetchone()
                 return parsed(row[0]) if row and row[0] is not None else None
 
-            shown = {part("activeWorktreeId"), part("activeWorkspaceKey")} - {None}
+            shown = [part("activeWorktreeId"), part("activeWorkspaceKey")]
+            if any(value is not None and not isinstance(value, str) for value in shown):
+                return ""  # Another shape than text (an object or a list) is not known; one not written takes the other.
+            shown = set(shown) - {None}
             if len(shown) != 1:
                 return ""  # None written, or the two disagree.
             workspace = shown.pop()
@@ -108,7 +111,7 @@ def open_chat(db):
             groups, tabs = part("tabGroups", workspace), part("unifiedTabs", workspace)
         finally:
             connection.execute("ROLLBACK")
-    except (OSError, ValueError, UnicodeDecodeError, sqlite3.Error):
+    except (OSError, ValueError, UnicodeDecodeError, TypeError, RecursionError, sqlite3.Error):
         return ""
     finally:
         if connection is not None:
@@ -153,6 +156,14 @@ class Watch:
         self.since = None
 
     def back(self, now=None):
+        """Any problem reading the record or asking for the front window means "not known": the popup stays open."""
+        try:
+            return self.check(now)
+        except Exception:
+            self.since = None
+            return False
+
+    def check(self, now):
         if not self.chat:
             return False
         now = time.monotonic() if now is None else now
