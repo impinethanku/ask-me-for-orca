@@ -1167,6 +1167,23 @@ test('settings init took reach Orca at the next start when PENDING could not be 
   })
 })
 
+// A PENDING left empty or cut off while it was written: the local file still has what init took from the old copy.
+for (const [what, text] of [['empty', ''], ['cut off', '{"values": {"language": "ko", "skipApps": "Co']]) {
+  test(`a PENDING that is ${what} is named in the log and the start goes on with the settings init took`, { timeout: 60000 }, async () => {
+    await starts(async (start) => {
+      await start() // So that the app is there.
+      await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+      await writeFile(pending, text)
+      const { host, logs, problem } = await start()
+      assert.equal(problem, '')
+      assert.equal(logs.filter((line) => line.includes(pending)).length, 1, logs.join('\n'))
+      assert.deepEqual([given(host).language, given(host).skipApps], ['ko', 'Code.exe'])
+      assert.equal(JSON.parse(await readFile(local, 'utf8')).LANGUAGE, 'ko')
+      assert.equal(await exists(pending), false)
+    })
+  })
+}
+
 // Orca's settings.set refuses a value that does not fit orca-plugin.json (too long, say) with `<key> <reason>`:
 // `refuse`, given each key Orca is to get, stands for it, and may turn the plugin off with `off`.
 async function refused(refuse: (key: string, off: () => void) => void, test: (worker: any, host: any, logs: string[]) => Promise<void>) {

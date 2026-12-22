@@ -376,6 +376,17 @@ async function readHistory() {
   return found.filter(Boolean)
 }
 
+/** Writes a file under a temporary name first, so that a process ended while writing never leaves part of it. */
+async function writeWhole(path, text) {
+  const part = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part` // Removed by clearParts if left.
+  try {
+    await writeFile(part, text)
+    await rename(part, path)
+  } finally {
+    await rm(part, { force: true }).catch(() => {})
+  }
+}
+
 /** Each setting's default in orca-plugin.json: what Orca's settings.get gives for a value never saved. */
 async function defaults() {
   const { contributes } = JSON.parse(await readFile(MANIFEST, 'utf8'))
@@ -436,6 +447,22 @@ export default async function activate(orca) {
       state.settingErrors = [error.message]
     }
     await publish()
+  }
+
+  // PENDING as an earlier start left it, or null. One that can't be read (empty, or cut off by a start that
+  // ended while an older version wrote it) does not stop the start: it is logged by name, and the local file
+  // stands for it, as it still holds what init took until applySettings runs. Orca's values then were not
+  // noted, so only those still at their default are given.
+  async function readPending() {
+    const text = await readFile(PENDING, 'utf8').catch(() => null)
+    if (text === null) return null
+    try {
+      return JSON.parse(text)
+    } catch (error) {
+      orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place`)
+      const { values } = await bridge('form')
+      return values ? { values, from: 'ask-popup.local.json' } : null
+    }
   }
 
   async function showPanel() {
@@ -499,13 +526,13 @@ export default async function activate(orca) {
     const started = await bridge('init')
     if (started.error) throw new Error(`settings: ${started.error}`)
     if (off()) return
-    const pending = started.values ? { values: started.values, from: started.from } : await readFile(PENDING, 'utf8').then(JSON.parse, () => null)
+    const pending = started.values ? { values: started.values, from: started.from } : await readPending()
     if (pending?.values) {
       const now = await orca.settings.get()
       if (off()) return
       if (started.values) {
         pending.before = now
-        await writeFile(PENDING, JSON.stringify(pending))
+        await writeWhole(PENDING, JSON.stringify(pending))
         if (off()) return
       }
       const before = pending.before ?? await defaults()
