@@ -29,6 +29,9 @@ const FRESH_MS = 20 * 1000 // An open popup's hook touches its list entry every 
 // replaced on Windows for a moment. The copy is tried again for about 5 seconds before the start fails.
 const COPY_TRIES = 20
 const COPY_WAIT_MS = 250
+// Once files have started taking their real names, a held one is tried again for this long even after the
+// plugin is turned off or the copy fails: short, as Orca may end the worker soon after turning it off.
+const PLACE_MS = 2000
 // The Windows popup's WebView2 files, from Microsoft's own package on NuGet. They are not in the
 // plugin (the community marketplace takes no binary files), so the worker fetches them once and
 // keeps only files whose SHA-256 is the one written here.
@@ -186,10 +189,34 @@ export const copyAgain = (error, platform = process.platform) =>
   error.code === 'EBUSY' || (platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES'))
 
 /**
+ * Puts in place the files copied but not yet in place, when the copy stopped while files were taking their
+ * real names. A held file (copyAgain) is tried again until PLACE_MS has passed; then, or after any other
+ * error, that file keeps its old version and the next ones are still put in place.
+ */
+async function placeRest(copy) {
+  const until = Date.now() + PLACE_MS
+  for (const name of [...copy.ready]) {
+    for (;;) {
+      try {
+        await appFiles.rename(partOf(name), join(APP, name))
+        copy.ready.delete(name)
+        copy.done.add(name)
+        break
+      } catch (error) {
+        if (!copyAgain(error) || Date.now() >= until) break
+        await wait(COPY_WAIT_MS)
+      }
+    }
+  }
+}
+
+/**
  * Copies the popup into APP, again while a file there is held (copyAgain). Any other error ends it at
  * once, and so does turning the plugin off (signal). The temporary files left are removed then.
- * Turned off while files are taking their real names, the rest are put in place once more first:
- * stopping there would leave old and new files mixed, the one thing copying in two steps is for.
+ * Stopped while files are taking their real names, the rest are put in place first (placeRest): stopping
+ * there would leave old and new files mixed, the one thing copying in two steps is for. A file still held
+ * after PLACE_MS, or one that fails for another reason, does stay old next to new ones, and so do the files
+ * not yet in place if Orca ends the worker before then; the next start copies all of them again.
  */
 async function copyApp(signal) {
   const copy = { done: new Set(), ready: new Set(), placing: false }
@@ -204,9 +231,7 @@ async function copyApp(signal) {
       await wait(COPY_WAIT_MS, undefined, { signal })
     }
   } catch (error) {
-    if (signal.aborted && copy.placing) {
-      for (const name of copy.ready) await appFiles.rename(partOf(name), join(APP, name)).then(() => copy.ready.delete(name), () => {})
-    }
+    if (copy.placing) await placeRest(copy)
     for (const name of copy.ready) await rm(partOf(name), { recursive: true, force: true }).catch(() => {})
     throw error
   }

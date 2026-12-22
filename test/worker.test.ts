@@ -608,6 +608,86 @@ test('turning the plugin off while a file is held puts the rest in place once', 
   assert.deepEqual(await leftovers(), [])
 })
 
+// The files copyOnce puts in place: those in popup, without the tests and this machine's records.
+const appNames = async () => (await readdir(new URL('../popup', import.meta.url))).filter((name) =>
+  !(name === '__pycache__' || name === 'wv2' || name === 'live' || name === 'history' || name.startsWith('test_')))
+
+// The first file put in place (or the one at `which`) fails for `times` tries; every try and every file put in place are counted.
+const heldRename = (times: number, code = 'EBUSY', which = 0) => {
+  const real = main.appFiles.rename
+  const tries = new Map<string, number>()
+  const placed: string[] = []
+  main.appFiles.rename = async (from: string, to: string) => {
+    const name = basename(to)
+    tries.set(name, (tries.get(name) ?? 0) + 1)
+    if (name === [...tries.keys()][which] && tries.get(name)! <= times) {
+      throw Object.assign(new Error(`${code}: made up for the test`), { code })
+    }
+    await real(from, to)
+    placed.push(name)
+  }
+  return { tries, placed, restore: () => void (main.appFiles.rename = real) }
+}
+
+test('turning the plugin off while a file is held still puts every file in place', { timeout: 60000 }, async () => {
+  const names = await appNames()
+  const files = heldRename(4) // Held for about a second, longer than one more try.
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => files.tries.size > 0)
+    } finally {
+      await worker.deactivate() // While copyApp waits to try again.
+    }
+    await until(() => files.placed.length === names.length)
+    assert.deepEqual([...files.placed].sort(), [...names].sort())
+    assert.equal(files.tries.get(files.placed[0]), 5)
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    files.restore()
+  }
+})
+
+test('a file still held after turning the plugin off is given up, the others are put in place', { timeout: 60000 }, async () => {
+  const names = await appNames()
+  const files = heldRename(Infinity)
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => files.tries.size > 0)
+    } finally {
+      await worker.deactivate()
+    }
+    await until(() => files.placed.length === names.length - 1)
+    const held = [...files.tries.keys()][0]
+    const tries = files.tries.get(held)!
+    await sleep(1000)
+    assert.equal(files.tries.get(held), tries) // No longer tried.
+    assert.ok(tries > 2 && tries < 20, String(tries))
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    files.restore()
+  }
+})
+
+test('a file that fails for another reason while files are put in place leaves the others put in place', { timeout: 60000 }, async () => {
+  const names = await appNames()
+  const files = heldRename(Infinity, 'EIO', 1)
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      assert.match(((await worker.request('state')) as any).problem, /^EIO/)
+    } finally {
+      await worker.deactivate()
+    }
+    const failed = [...files.tries.keys()][1]
+    assert.deepEqual([...files.placed].sort(), names.filter((name) => name !== failed).sort())
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    files.restore()
+  }
+})
+
 // Turned off while the start still waited: nothing may run afterwards, so Orca's settings are never read.
 test('turning the plugin off while the copy runs starts nothing after it', { timeout: 60000 }, async () => {
   const real = main.appFiles.cp
