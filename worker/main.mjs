@@ -142,30 +142,51 @@ export async function popup(mode, input, stillWaiting = () => true) {
   return run(command, [...args, 'ask_popup.py', mode], JSON.stringify(input), { cwd: APP, env: { ...process.env, ORCA_CLI_COMMAND: cli } })
 }
 
-export const appFiles = { cp } // The tests make the copy fail the way Windows does.
+export const appFiles = { cp, rename } // The tests make the copy fail the way Windows does.
 
-/** Copies the popup into APP, once. */
-async function copyOnce() {
+/**
+ * Copies the popup into APP, once. Each file goes to a temporary name first and then takes the
+ * real one (as ensureWebView does), so a failed copy leaves the old file in place. Files already
+ * put in place (done) are not copied again on the next try.
+ */
+async function copyOnce(done) {
   await mkdir(LIVE, { recursive: true })
   await mkdir(HISTORY, { recursive: true })
   for (const name of await readdir(SOURCE)) {
     // live and history are this machine's records, never part of the app.
     if (name === '__pycache__' || name === 'wv2' || name === 'live' || name === 'history' || name.startsWith('test_')) continue
-    await appFiles.cp(join(SOURCE, name), join(APP, name), { recursive: true })
+    if (done.has(name)) continue
+    const part = join(APP, `${name}.part`)
+    try {
+      await appFiles.cp(join(SOURCE, name), part, { recursive: true })
+      await appFiles.rename(part, join(APP, name))
+    } catch (error) {
+      await rm(part, { recursive: true, force: true }).catch(() => {})
+      throw error
+    }
+    done.add(name)
   }
 }
 
 /**
- * Copies the popup into APP, again while a file there is held (EBUSY). Any other error ends it at
+ * Whether a copy that failed this way is tried again: a held file (EBUSY), and on Windows also a file
+ * another process opened, deleted and still holds (EPERM, EACCES). Elsewhere those are real permission errors.
+ */
+export const copyAgain = (error, platform = process.platform) =>
+  error.code === 'EBUSY' || (platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES'))
+
+/**
+ * Copies the popup into APP, again while a file there is held (copyAgain). Any other error ends it at
  * once, and so does turning the plugin off (signal).
  */
 async function copyApp(signal) {
+  const done = new Set()
   for (let tries = 1; ; tries++) {
     signal.throwIfAborted()
     try {
-      return await copyOnce()
+      return await copyOnce(done)
     } catch (error) {
-      if (error.code !== 'EBUSY' || tries >= COPY_TRIES) throw error
+      if (!copyAgain(error) || tries >= COPY_TRIES) throw error
     }
     await wait(COPY_WAIT_MS, undefined, { signal })
   }
@@ -366,16 +387,22 @@ export default async function activate(orca) {
   orca.events.on('agent.status.changed', ({ terminalId, state: now }) => void (now === 'done' && asks.settled(terminalId)))
 
   const quit = new AbortController()
+  // Turned off while the start waited: deactivate has already run, so nothing is started after that.
+  const off = () => quit.signal.aborted
   const ready = (async () => {
     if (!supportedPlatform()) throw new Error('Ask Me is not supported on this platform.')
+    stops.push(() => quit.abort())
     await beat()
+    if (off()) return
     const beating = setInterval(() => void beat().catch((error) => orca.log(`alive: ${error.message}`)), BEAT_MS)
-    stops.push(() => clearInterval(beating), watchForRemoval, () => quit.abort())
+    stops.push(() => clearInterval(beating), watchForRemoval)
     await copyApp(quit.signal)
+    if (off()) return
     // The agents' hooks tell the user once after each plugin start that popups can't open (ask_popup.py NO_X11_MARK),
     // and the panel starts again from this worker's own DISPLAY.
     if (process.platform === 'linux') {
       for (const name of ['.no_xwayland_notice', '.screen_state']) await rm(join(LIVE, name), { force: true }).catch(() => {})
+      if (off()) return
     }
     if (process.platform === 'win32') {
       // In the background: popups use the plain window until the files are there.
@@ -386,13 +413,20 @@ export default async function activate(orca) {
       }, (error) => orca.log(`WebView2: ${error.message}`))
     }
     const started = await bridge('init')
+    if (off()) return
     if (started.values) {
-      for (const [key, value] of Object.entries(started.values)) await orca.settings.set(key, value)
+      for (const [key, value] of Object.entries(started.values)) {
+        await orca.settings.set(key, value)
+        if (off()) return
+      }
       orca.log(`settings taken from ${started.from}`)
     }
     await applySettings()
+    if (off()) return
     await refreshHooks()
+    if (off()) return
     await refresh()
+    if (off()) return
     const watcher = watch(LIVE, () => void refresh())
     watcher.on('error', () => {})
     const poll = setInterval(() => void refresh(), POLL_MS)
@@ -409,7 +443,7 @@ export default async function activate(orca) {
     }, ASK_MS)
     stops.push(() => watcher.close(), () => clearInterval(poll), () => clearInterval(looking), record.close)
   })().catch(async (error) => {
-    if (quit.signal.aborted && error.name === 'AbortError') return // Turned off while the copy waited.
+    if (off()) return // Turned off while the start waited: no error for a panel that is gone.
     state.problem = error.message
     orca.log(`start: ${error.message}`)
     await publish()

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile, mkdir, rm, access } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import { after } from 'node:test'
@@ -347,6 +347,42 @@ test('a copy that fails for another reason is named at once', { timeout: 60000 }
   }
 })
 
+// On Windows a file another process opened can be deleted, and copying to its name then fails with EPERM or EACCES for a moment.
+test('only Windows copies again after EPERM or EACCES', () => {
+  const error = (code: string) => Object.assign(new Error(code), { code })
+  for (const platform of ['win32', 'darwin', 'linux']) assert.equal(main.copyAgain(error('EBUSY'), platform), true, platform)
+  for (const code of ['EPERM', 'EACCES']) {
+    assert.equal(main.copyAgain(error(code), 'win32'), true, code)
+    assert.equal(main.copyAgain(error(code), 'darwin'), false, code)
+    assert.equal(main.copyAgain(error(code), 'linux'), false, code)
+  }
+  assert.equal(main.copyAgain(error('ENOENT'), 'win32'), false)
+})
+
+test('a file Windows refuses for a moment (EPERM) is copied again', { ...windows, timeout: 60000 }, async () => {
+  const copy = held(3, 'EPERM')
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.ok(copy.calls() > 3)
+  } finally {
+    copy.restore()
+    await worker.deactivate()
+  }
+})
+
+test('a permission error outside Windows is named at once', { skip: process.platform === 'win32' && 'not Windows', timeout: 60000 }, async () => {
+  const copy = held(Infinity, 'EACCES')
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.match(((await worker.request('state')) as any).problem, /^EACCES/)
+    assert.equal(copy.calls(), 1)
+  } finally {
+    copy.restore()
+    await worker.deactivate()
+  }
+})
+
 test('turning the plugin off stops copying again', { timeout: 60000 }, async () => {
   const copy = held(Infinity)
   const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
@@ -359,6 +395,115 @@ test('turning the plugin off stops copying again', { timeout: 60000 }, async () 
   await sleep(1500)
   copy.restore()
   assert.equal(copy.calls(), calls)
+})
+
+const leftovers = async () => (await readdir(app)).filter((name) => name.endsWith('.part'))
+
+test('a failed try copies again only the files not yet in place, under a temporary name', { timeout: 60000 }, async () => {
+  const real = main.appFiles.cp
+  const sources: string[] = []
+  const targets: string[] = []
+  const counts = new Map<string, number>()
+  main.appFiles.cp = async (from: string, to: string, ...rest: any[]) => {
+    if (!sources.includes(from)) sources.push(from)
+    counts.set(from, (counts.get(from) ?? 0) + 1)
+    targets.push(to)
+    if (from === sources[2] && counts.get(from)! <= 2) throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    return real(from, to, ...rest)
+  }
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.ok(sources.length > 3)
+    assert.deepEqual(sources.map((from) => counts.get(from)), sources.map((_, i) => (i === 2 ? 3 : 1)))
+    assert.ok(targets.every((to) => to.endsWith('.part')), targets.join())
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    main.appFiles.cp = real
+    await worker.deactivate()
+  }
+})
+
+test('a file whose copy keeps failing stays as it was', { timeout: 60000 }, async () => {
+  const first = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await first.request('state')) as any).problem, '')
+  } finally {
+    await first.deactivate()
+  }
+  const kept = await readFile(join(app, 'plugin_bridge.py'))
+  const real = main.appFiles.cp
+  // As on Windows: the old file is gone first, then the copy to its name fails.
+  main.appFiles.cp = async (from: string, to: string, ...rest: any[]) => {
+    if (from.endsWith('plugin_bridge.py')) {
+      await rm(to, { force: true })
+      throw Object.assign(new Error('EPERM: made up for the test'), { code: 'EPERM' })
+    }
+    return real(from, to, ...rest)
+  }
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.notEqual(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(await readFile(join(app, 'plugin_bridge.py')), kept)
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    main.appFiles.cp = real
+    await worker.deactivate()
+  }
+})
+
+test('a file held when it is put in place is tried again', { timeout: 60000 }, async () => {
+  const real = main.appFiles.rename
+  let calls = 0
+  main.appFiles.rename = async (...args: any[]) => {
+    if (++calls <= 2) throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    return real(...args)
+  }
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.ok(calls > 2)
+    assert.ok(await exists(join(app, 'plugin_bridge.py')))
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    main.appFiles.rename = real
+    await worker.deactivate()
+  }
+})
+
+// Turned off while the start still waited: nothing may run afterwards, so Orca's settings are never read.
+test('turning the plugin off while the copy runs starts nothing after it', { timeout: 60000 }, async () => {
+  const real = main.appFiles.cp
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let calls = 0
+  main.appFiles.cp = async (...args: any[]) => {
+    if (++calls === 1) await gate
+    return real(...args)
+  }
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  const worker = await mountWorker(main, { host })
+  try {
+    await until(() => calls > 0)
+  } finally {
+    await worker.deactivate()
+  }
+  release()
+  await sleep(2000)
+  main.appFiles.cp = real
+  assert.deepEqual(host.callsOf('settings.get'), [])
+  assert.deepEqual(host.callsOf('settings.set'), [])
+})
+
+test('turning the plugin off during the first beat starts nothing', { timeout: 60000 }, async () => {
+  const copy = held(0)
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  const worker = await mountWorker(main, { host })
+  await worker.deactivate() // ready is still writing the first beat.
+  await sleep(2000)
+  copy.restore()
+  assert.equal(copy.calls(), 0)
+  assert.deepEqual(host.callsOf('settings.get'), [])
 })
 
 test('a file another process reads at the start is copied once it is let go', { ...windows, timeout: 60000 }, async () => {
