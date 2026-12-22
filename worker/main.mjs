@@ -12,6 +12,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { inflateRawSync } from 'node:zlib'
 import { asker, chatQuestions } from './asks.mjs'
 import { problemAfter, startProblem, watchesScreen } from './screen.mjs'
@@ -21,6 +22,8 @@ const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', 'popup')
 const APP = join(process.env.ASK_POPUP_HOME || join(homedir(), '.ask-popup-orca'), 'app')
 const LIVE = join(APP, 'live')
 const HISTORY = join(APP, 'history')
+// The settings bridge init took from an older copy, until Orca has them all (see activate).
+const PENDING = join(APP, 'orca-settings.pending.json')
 const POLL_MS = 2000
 const BEAT_MS = 5000 // How often the hooks hear that the plugin is on (see lifecycle.py).
 const ASK_MS = 1000 // How often Orca's record of the chats is asked for waiting questions (well under 1 ms each).
@@ -478,14 +481,31 @@ export default async function activate(orca) {
         return publish()
       }, (error) => orca.log(`WebView2: ${error.message}`))
     }
+    // init saves the settings it takes from an older copy and returns them only once, so they wait in PENDING
+    // until Orca has them all: turned off or ended before then, the next start gives Orca the rest. A value
+    // that is no longer what Orca had before (changed in Orca's settings since) is not overwritten, and so
+    // comes into the file with applySettings. Turned off before Orca's values were read, they are not known:
+    // only the values Orca does not have at all are given then.
     const started = await bridge('init')
+    if (started.values) await writeFile(PENDING, JSON.stringify({ values: started.values, from: started.from }))
     if (off()) return
-    if (started.values) {
-      for (const [key, value] of Object.entries(started.values)) {
+    const pending = started.values ? { values: started.values, from: started.from } : await readFile(PENDING, 'utf8').then(JSON.parse, () => null)
+    if (pending?.values) {
+      const now = await orca.settings.get()
+      if (off()) return
+      if (started.values) {
+        pending.before = now
+        await writeFile(PENDING, JSON.stringify(pending))
+        if (off()) return
+      }
+      const before = pending.before ?? {}
+      for (const [key, value] of Object.entries(pending.values)) {
+        if (!isDeepStrictEqual(now[key], before[key])) continue
         await orca.settings.set(key, value)
         if (off()) return
       }
-      orca.log(`settings taken from ${started.from}`)
+      await rm(PENDING, { force: true })
+      orca.log(`settings taken from ${pending.from}`)
     }
     await applySettings()
     if (off()) return
@@ -515,10 +535,15 @@ export default async function activate(orca) {
     await publish()
   })
 
+  // A request that waited for the start, or for its turn, does nothing once the plugin is turned off.
+  const afterStart = async () => {
+    await ready
+    if (off()) throw new Error('Ask Me was turned off.')
+  }
   // Orca's settings, the panel's Save and the switch each write the same file: one at a time, in order.
   let queue = ready.catch(() => {})
   const serial = (fn) => {
-    const run = queue.then(fn)
+    const run = queue.then(afterStart).then(fn)
     queue = run.catch(() => {})
     return run
   }
@@ -528,7 +553,7 @@ export default async function activate(orca) {
     orca.settings.onDidChange(() => {
       clearTimeout(settling)
       settling = setTimeout(() => {
-        serial(applySettings).catch((error) => orca.log(`settings: ${error.message}`))
+        serial(applySettings).catch((error) => void (off() || orca.log(`settings: ${error.message}`)))
       }, 300)
     })
   )
@@ -539,7 +564,7 @@ export default async function activate(orca) {
   }
   // Orca's own settings page keeps the same values, so what is saved here goes there too.
   async function saveSettings(given) {
-    await ready
+    await afterStart()
     const { errors = {}, error = '', values } = await bridge('apply', given)
     if (error || Object.keys(errors).length) {
       await applySettings() // Pausing applies even next to a wrong value: go back to what Orca has.
@@ -553,14 +578,14 @@ export default async function activate(orca) {
     return { errors, error }
   }
   const change = (action) => async () => {
-    await ready
+    await afterStart()
     const result = await bridge(action)
     await refreshHooks()
     return result
   }
 
   orca.panels.handle('state', async () => {
-    await ready
+    await afterStart()
     if (!state.problem) await refreshHooks()
     return state
   })
@@ -570,11 +595,11 @@ export default async function activate(orca) {
       return bridge(action, item ? JSON.parse(await readFile(join(HISTORY, `${id}.json`), 'utf8')) : {})
     })
   }
-  orca.panels.handle('form', async () => (await ready, bridge('form')))
+  orca.panels.handle('form', async () => (await afterStart(), bridge('form')))
   orca.panels.handle('save', (given) => serial(() => saveSettings(given)))
   // Only this one value: a wrong value waiting in Orca's settings is neither saved nor in the way.
   orca.panels.handle('pause', ({ paused }) => serial(async () => {
-    await ready
+    await afterStart()
     const result = await bridge('apply', { paused })
     if (result.paused === paused) await orca.settings.set('paused', paused)
     await refreshHooks()
@@ -584,7 +609,7 @@ export default async function activate(orca) {
   orca.panels.handle('install', change('install'))
   orca.panels.handle('uninstall', change('uninstall'))
   orca.panels.handle('opencode', async ({ on }) => {
-    await ready
+    await afterStart()
     const result = await bridge('opencode', { on })
     await refreshHooks()
     return result

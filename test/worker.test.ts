@@ -389,6 +389,7 @@ test('a permission error outside Windows is named at once', { skip: process.plat
 // the old copy (see the top of this file); on Linux the start removes two marks in live; the error goes to
 // the log; the watcher and the timers would stay active.
 const local = join(app, 'ask-popup.local.json')
+const pending = join(app, 'orca-settings.pending.json') // The settings init took, until Orca has them all.
 const marked = ['.no_xwayland_notice', '.screen_state']
 const active = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout' || name === 'FSEventWrap').length
 async function nothingAfterOff() {
@@ -417,6 +418,7 @@ async function nothingAfterOff() {
     } finally {
       for (const name of marked) await rm(join(app, 'live', name), { force: true })
       if (saved) await writeFile(local, saved)
+      await rm(pending, { force: true })
     }
   }
 }
@@ -852,6 +854,114 @@ test('turning the plugin off while bridge init runs starts nothing after it', { 
     await worker?.deactivate()
   }
   await checked(host, { marks: false, init: false })
+})
+
+// Panel requests and Orca's settings changes wait for the start: turned off meanwhile, they do nothing afterwards.
+test('requests that waited for the start do nothing once the plugin is turned off', { timeout: 60000 }, async () => {
+  const real = main.appFiles.cp
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let calls = 0
+  main.appFiles.cp = async (...args: any[]) => {
+    if (++calls === 1) await gate
+    return real(...args)
+  }
+  const off = join(app, 'ask_popup.off')
+  await rm(off, { force: true })
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  try {
+    const worker = await mountWorker(main, { host })
+    let asked: Promise<PromiseSettledResult<unknown>[]>
+    try {
+      await until(() => calls > 0)
+      asked = Promise.allSettled(['state', 'form', 'install', 'opencode'].map((name) => worker.request(name, { on: false }))
+        .concat(worker.request('pause', { paused: true }), worker.request('save', {})))
+      await host.settings.set('popupSeconds', 300) // Changed in Orca's settings: applied after the start.
+      await sleep(400)
+    } finally {
+      await worker.deactivate()
+    }
+    const seen = host.calls.length
+    release()
+    const answers = await asked!
+    await sleep(1000)
+    assert.deepEqual(host.calls.slice(seen), [])
+    assert.equal(await exists(off), false) // The switch was not applied.
+    assert.deepEqual(answers.map((answer) => answer.status), Array(6).fill('rejected'))
+  } finally {
+    release()
+    main.appFiles.cp = real
+    await rm(off, { force: true })
+  }
+})
+
+// Starts with no settings file, so that bridge init takes the old copy's (see the top of this file); then the
+// second start, with Orca's settings as the first left them and one changed in Orca's settings since.
+async function handOver(stop: (host: any, off: () => void) => void, test: (handed: any, host: any) => Promise<void>) {
+  const saved = await readFile(local).catch(() => null)
+  await rm(local, { force: true })
+  await rm(pending, { force: true })
+  try {
+    const first = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+    let worker: any
+    let stopped = false
+    stop(first, () => void worker?.deactivate().then(() => (stopped = true)))
+    try {
+      worker = await mountWorker(main, { host: first })
+      await until(() => stopped)
+    } finally {
+      await worker?.deactivate()
+    }
+    await sleep(500)
+    const handed = JSON.parse(await readFile(pending, 'utf8'))
+    assert.equal(handed.values.skipApps, 'Code.exe')
+    const given = Object.fromEntries(first.callsOf('settings.set').map(({ key, value }: any) => [key, value]))
+    const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...given, skipApps: 'notepad.exe' } })
+    const again = await mountWorker(main, { host: second })
+    try {
+      assert.equal(((await again.request('state')) as any).problem, '')
+      const now = await second.settings.get()
+      assert.equal(now.skipApps, 'notepad.exe') // Changed in Orca's settings: not overwritten...
+      assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['notepad']) // ...and saved.
+      for (const [key, value] of Object.entries(handed.values)) if (key !== 'skipApps') assert.deepEqual(now[key], value, key)
+      assert.equal(await exists(pending), false)
+      await test(handed, second)
+    } finally {
+      await again.deactivate()
+    }
+  } finally {
+    await rm(pending, { force: true })
+    if (saved) await writeFile(local, saved)
+    else await rm(local, { force: true })
+  }
+}
+
+test('settings turned off while Orca gets them reach Orca at the next start', { timeout: 60000 }, async () => {
+  await handOver((host, off) => {
+    const set = host.settings.set
+    host.settings.set = async (...args: any[]) => {
+      await set(...args)
+      off() // After the first value.
+    }
+  }, async (handed, host) => {
+    assert.ok(!host.callsOf('settings.set').some(({ key }: any) => key === 'language')) // Orca has it already.
+    assert.equal(handed.values.language, 'ko')
+  })
+})
+
+test('settings turned off while bridge init runs reach Orca at the next start', { timeout: 60000 }, async () => {
+  let seen: any
+  try {
+    await handOver((host, off) => {
+      seen = watch(app, (_, name) => {
+        if (name === 'ask-popup.local.json') off()
+      })
+    }, async (handed) => {
+      assert.equal(handed.before, undefined) // Turned off before Orca's settings were read.
+    })
+  } finally {
+    seen?.close()
+  }
 })
 
 test('turning the plugin off during the first beat starts nothing', { timeout: 60000 }, async () => {
