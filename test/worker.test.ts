@@ -58,6 +58,17 @@ const until = async (ok: () => boolean | Promise<boolean>) => {
   throw new Error('timed out')
 }
 const exists = (p: string) => access(p).then(() => true, () => false)
+// The worker, given an `orca` whose settings are the host's with `swap`'s methods in their place: orca/testing's
+// host has no host.settings to swap (only scripts/orca_testing.mjs has) and freezes the `orca` it passes.
+// `seen` gets that `orca`, so a test can read and change Orca's settings the way the worker does.
+const withSettings = (swap: (settings: any) => object, seen: (orca: any) => void = () => {}) => ({
+  ...main,
+  default: (given: any) => {
+    const orca = { ...given, settings: { ...given.settings, ...swap(given.settings) } }
+    seen(orca)
+    return main.default(orca)
+  }
+})
 
 test('a question cancelled during popup preparation never starts Python', { timeout: 15000 }, async () => {
   let waiting = true
@@ -927,14 +938,15 @@ test('requests that waited for the start do nothing once the plugin is turned of
   const off = join(app, 'ask_popup.off')
   await rm(off, { force: true })
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  let orca: any
   try {
-    const worker = await mountWorker(main, { host })
+    const worker = await mountWorker(withSettings(() => ({}), (it) => (orca = it)), { host })
     let asked: Promise<PromiseSettledResult<unknown>[]>
     try {
       await until(() => calls > 0)
       asked = Promise.allSettled(['state', 'form', 'install', 'opencode'].map((name) => worker.request(name, { on: false }))
         .concat(worker.request('pause', { paused: true }), worker.request('save', {})))
-      await host.settings.set('popupSeconds', 300) // Changed in Orca's settings: applied after the start.
+      await orca.settings.set('popupSeconds', 300) // Changed in Orca's settings: applied after the start.
       await sleep(400)
     } finally {
       await worker.deactivate()
@@ -954,8 +966,9 @@ test('requests that waited for the start do nothing once the plugin is turned of
 })
 
 // Starts with no settings file, so that bridge init takes the old copy's (see the top of this file); then the
-// second start, with Orca's settings as the first left them and one changed in Orca's settings since.
-async function handOver(stop: (host: any, off: () => void) => void, test: (handed: any, host: any, first: any) => Promise<void>) {
+// second start, with Orca's settings as the first left them and one changed in Orca's settings since. `stop`
+// may give the worker to start first (withSettings), in place of main.
+async function handOver(stop: (host: any, off: () => void) => any, test: (handed: any, host: any, first: any) => Promise<void>) {
   const saved = await readFile(local).catch(() => null)
   await rm(local, { force: true })
   await rm(pending, { force: true })
@@ -963,9 +976,9 @@ async function handOver(stop: (host: any, off: () => void) => void, test: (hande
     const first = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
     let worker: any
     let stopped = false
-    stop(first, () => void worker?.deactivate().then(() => (stopped = true)))
+    const module = stop(first, () => void worker?.deactivate().then(() => (stopped = true))) ?? main
     try {
-      worker = await mountWorker(main, { host: first })
+      worker = await mountWorker(module, { host: first })
       await until(() => stopped)
     } finally {
       await worker?.deactivate()
@@ -975,10 +988,11 @@ async function handOver(stop: (host: any, off: () => void) => void, test: (hande
     assert.equal(handed.values.skipApps, 'Code.exe')
     const given = Object.fromEntries(first.callsOf('settings.set').map(({ key, value }: any) => [key, value]))
     const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults, ...given, skipApps: 'notepad.exe' } })
-    const again = await mountWorker(main, { host: second })
+    let orca: any
+    const again = await mountWorker(withSettings(() => ({}), (it) => (orca = it)), { host: second })
     try {
       assert.equal(((await again.request('state')) as any).problem, '')
-      const now = await second.settings.get()
+      const now = await orca.settings.get()
       assert.equal(now.skipApps, 'notepad.exe') // Changed in Orca's settings: not overwritten...
       assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['notepad']) // ...and saved.
       for (const [key, value] of Object.entries(handed.values)) if (key !== 'skipApps') assert.deepEqual(now[key], value, key)
@@ -995,13 +1009,12 @@ async function handOver(stop: (host: any, off: () => void) => void, test: (hande
 }
 
 test('settings turned off while Orca gets them reach Orca at the next start', { timeout: 60000 }, async () => {
-  await handOver((host, off) => {
-    const set = host.settings.set
-    host.settings.set = async (...args: any[]) => {
-      await set(...args)
+  await handOver((_, off) => withSettings((settings) => ({
+    set: async (...args: any[]) => {
+      await settings.set(...args)
       off() // After the first value.
     }
-  }, async (handed, host, first) => {
+  })), async (handed, host, first) => {
     assert.deepEqual(first.callsOf('settings.set').map(({ key }: any) => key), ['language']) // Nothing after it.
     assert.ok(!host.callsOf('settings.set').some(({ key }: any) => key === 'language')) // Orca has it already.
     assert.equal(handed.values.language, 'ko')
@@ -1082,15 +1095,16 @@ async function stopAt(when: { get?: boolean, action?: string }, never: string[])
     if (action === when.action) off()
   })
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
-  const get = host.settings.get
-  host.settings.get = async () => {
-    const found = await get()
-    if (when.get) off()
-    return found
-  }
+  const module = withSettings((settings) => ({
+    get: async (...args: any[]) => {
+      const found = await settings.get(...args)
+      if (when.get) off()
+      return found
+    }
+  }))
   const before = active()
   try {
-    worker = await mountWorker(main, { host })
+    worker = await mountWorker(module, { host })
     await until(() => stopped)
     await sleep(2000)
     assert.deepEqual(after!.filter((action) => never.includes(action)), [], after!.join())
