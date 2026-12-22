@@ -649,7 +649,7 @@ class PreviewTests(unittest.TestCase):
 class OpenChatTests(unittest.TestCase):
     """The Orca CLI calls behind a row of the history and "Answer in the app"."""
 
-    def open(self, cwd, *replies):
+    def open(self, cwd, *replies, sid="s1"):
         calls = []
 
         def run(command, **_):
@@ -659,7 +659,7 @@ class OpenChatTests(unittest.TestCase):
 
         with patch.multiple(ask_popup, create=True, mode="plugin", log=lambda _: None), \
                 patch.object(ask_popup.subprocess, "run", run):
-            return ask_popup.open_chat("s1", cwd), calls
+            return ask_popup.open_chat(sid, cwd), calls
 
     def test_bot_chat(self):
         self.assertEqual(self.open("C:\\Users\\me\\.orca\\bots\\nora"),
@@ -676,6 +676,18 @@ class OpenChatTests(unittest.TestCase):
     def test_the_reason_is_returned(self):
         gone = {"ok": False, "error": {"message": "No agent s1"}}
         self.assertEqual(self.open("C:\\work", gone)[0], "No agent s1")
+
+    def test_a_group_room_member_chat_is_left_to_the_room(self):
+        # Orca would open the bot's own chat in place of the room, so no CLI call; the reason goes to the panel.
+        member = "bot-group-member-1a2b"
+        for language, reason in (("en", "Open the group room in Orca"), ("ko", "단톡방에서 확인해 주세요")):
+            with self.subTest(language=language), \
+                    patch.object(ask_config, "load", lambda: (ask_config.default_values() | {"LANGUAGE": language}, None)):
+                for cwd in ("C:\\Users\\me\\.orca\\bots\\nora", "C:\\work", ""):
+                    self.assertEqual(self.open(cwd, sid=member), (reason, []))
+                    self.assertEqual(self.open(cwd, sid="orca_session_id:" + member), (reason, []))
+                with patch.object(ask_popup.subprocess, "run", side_effect=AssertionError("ran the CLI")):
+                    self.assertEqual(plugin_bridge.chat({"chat": member, "cwd": "C:\\work"}), {"error": reason})
 
 
 
@@ -1136,6 +1148,62 @@ class OtherAgentTests(unittest.TestCase):
         page = ask_popup.ui_page(spec)
         self.assertIn('"view": true', page)
         self.assertIn('"agent": "Codex"', page)
+
+
+class GroupRoomTests(unittest.TestCase):
+    """A bot group room's member chat (bot-group-member-...): Orca doesn't yet post a reply typed in a popup to the
+    room, so a spoken question only points there; a choice question is answered in the same turn and stays as it was."""
+    MEMBER = "bot-group-member-1a2b"
+    STOP = {"hook_event_name": "Stop", "last_assistant_message": "Should I keep the old file?"}
+    PRE = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+           "tool_input": {"questions": [{"question": "Keep the old file?", "options": [{"label": "Yes"}, {"label": "No"}]}]}}
+
+    def hook(self, mode, data, window, chat, language="en"):
+        shown, board = [], []
+
+        def run_ui(spec, session=None, live_id=None):
+            shown.append(spec)
+            return window
+        config = ask_config.default_values() | {"LANGUAGE": language}
+        given = {"session_id": "room-" + uuid4().hex, "cwd": "", **data}
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(ask_popup, "run_ui", run_ui), patch.object(ask_popup, "front_exe", lambda: ""), \
+                patch.object(ask_popup, "idle_sec", lambda: 0), patch.object(sys, "argv", ["ask_popup.py", mode]), \
+                patch.object(ask_popup.ask_config, "load", lambda: (config, None)), \
+                patch.object(ask_popup, "board_put", lambda spec, answerable: board.append(answerable)), \
+                patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": chat}), \
+                patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(given).encode()))), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = ask_popup.main()
+        return code, shown, board, out.getvalue(), err.getvalue()
+
+    def test_a_spoken_question_only_points_to_the_room(self):
+        for language, room in (("en", "Answer this one in the group room"), ("ko", "이 질문은 단톡방에서 답해 주세요")):
+            with self.subTest(language=language):
+                code, shown, board, out, err = self.hook("stop", self.STOP, {"skip": True}, self.MEMBER, language)
+                self.assertEqual((code, out, err), (0, "", ""))  # The Stop hook ends with no answer.
+                self.assertTrue(shown[0]["view"])
+                self.assertEqual(shown[0]["labels"]["question"], room)
+                self.assertEqual(shown[0]["labels"]["skip"], ask_config.LABELS[language]["go"])
+                self.assertEqual(board, [False])  # On the board as a question it can't answer.
+                self.assertIn('"view": true', ask_popup.ui_page(shown[0]))
+
+    def test_a_choice_question_from_the_room_is_still_answered_in_the_popup(self):
+        code, shown, board, out, _ = self.hook("pre", self.PRE, {"answers": {"Keep the old file?": "Yes"}}, self.MEMBER)
+        self.assertEqual(code, 0)
+        self.assertFalse(shown[0].get("view"))
+        self.assertEqual(board, [True])
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["updatedInput"]["answers"], {"Keep the old file?": "Yes"})
+
+    def test_other_chats_answer_a_spoken_question_as_before(self):
+        for chat in ("chat-a", "orca_session_id:chat-a", ""):
+            with self.subTest(chat=chat):
+                code, shown, board, _, err = self.hook("stop", self.STOP, {"answer": "Keep it"}, chat)
+                self.assertEqual(code, 2)
+                self.assertFalse(shown[0].get("view"))
+                self.assertEqual(shown[0]["labels"]["question"], "Question")
+                self.assertEqual(board, [True])
+                self.assertIn("Keep it", err)
 
 
 class OpenCodeFileTests(unittest.TestCase):

@@ -487,6 +487,11 @@ def open_chat(sid, cwd, terminal=""):
             return ""
         if not sid:
             raise OSError("This question did not come from an Orca chat.")
+        if sid.startswith(orca_tab.GROUP_CHAT):
+            # A bot group room's hidden member chat: "bot chats open" opens the bot's own chat instead of the room
+            # (waiting on Orca PR #TBD). The popup window already brought Orca forward. Lift this once Orca opens
+            # the room.
+            return ask_config.LABELS[ask_config.load()[0]["LANGUAGE"]]["room_open"]
         if re.search(r"[\\/]\.orca[\\/]bots[\\/][^\\/]", cwd, re.IGNORECASE):
             # A bot's home is a folder workspace, which "worktree activate" refuses. This also reopens a closed chat.
             run("bot", "chats", "open", sid, "--bot", project_name(cwd), "--focus")
@@ -853,7 +858,7 @@ def popup_spec(cfg, spec, who, color, away=True):
     labels = ask_config.LABELS[cfg["LANGUAGE"]]
     focus = re.sub(r"(?i)\.exe$", "", cfg["FOCUS_APP"].strip())
     if spec.get("view"):
-        labels = labels | {"skip": labels["go"], "question": labels["view"]}
+        labels = labels | {"skip": labels["go"], "question": labels["room" if spec.get("room") else "view"]}
     return {
         "title": f"{who} · {labels['question']}", "who": who, "color": color,
         "labels": labels, "language": cfg["LANGUAGE"], "wait_sec": cfg["WAIT_SEC"],
@@ -1114,7 +1119,12 @@ def handle(session_id):
             shown = shown[-3000:]
             newline = shown.find("\n")
             shown = "…" + ("\n" + shown[newline + 1:] if 0 <= newline < 400 else shown)
-        got = show({"mode": "text", "text": shown}, session, away=False) or {}
+        # A bot group room's member chat runs a reply typed here in that hidden chat only, and the room never sees
+        # it (waiting on Orca PR #TBD): the popup only shows the question. Lift this once Orca posts that reply to
+        # the room.
+        room = os.environ.get("ORCA_AGENT_SESSION_ID", "").removeprefix("orca_session_id:").startswith(orca_tab.GROUP_CHAT)
+        got = show({"mode": "text", "text": shown, **({"view": True, "room": True} if room else {})}, session,
+                   away=False) or {}
         answer = got.get("answer")
         if not answer:
             if no_x11_notice():

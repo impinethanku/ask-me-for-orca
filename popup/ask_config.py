@@ -19,6 +19,7 @@ LABELS = {
     "en": {
         "question": "Question", "questions": "Questions", "close": "Close (Esc)",
         "send": "Send", "skip": "Answer in the app", "go": "Go to the chat", "view": "Answer in the chat", "note": "Free text / note",
+        "room": "Answer this one in the group room", "room_open": "Open the group room in Orca",
         "draft_gone": "The file was moved or deleted.",
         "pick_first": "Pick an option or type an answer.", "type_first": "Type an answer or paste an image.",
         "away_note": "Closes after {time} with no input", "minutes": "{n} min", "seconds": "{n} s",
@@ -33,6 +34,7 @@ LABELS = {
     "ko": {
         "question": "질문", "questions": "질문", "close": "닫기 (Esc)",
         "send": "보내기", "skip": "앱에서 답할게요", "go": "채팅으로 가기", "view": "답은 채팅에서", "note": "직접 입력 / 메모",
+        "room": "이 질문은 단톡방에서 답해 주세요", "room_open": "단톡방에서 확인해 주세요",
         "draft_gone": "파일이 옮겨졌거나 삭제됐습니다.",
         "pick_first": "항목을 고르거나 답을 입력해 주세요.", "type_first": "답을 입력하거나 사진을 붙여 넣어 주세요.",
         "away_note": "{time} 동안 입력이 없으면 닫힙니다", "minutes": "{n}분", "seconds": "{n}초",

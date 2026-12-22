@@ -300,11 +300,13 @@ if (SPEC.mode === "questions") {
 } else {
   main.innerHTML = SPEC.html || "";
   wrapTables(main);
-  ansbox.appendChild(el("label", "lbl", L.answer));
-  ansbox.firstChild.style.marginTop = "0";
-  ta = el("textarea"); ta.id = "answer"; ansbox.firstChild.htmlFor = ta.id; ansbox.appendChild(ta);
-  ta.placeholder = L.paste;
-  ta.addEventListener("input", clearText);
+  if (!VIEW) {
+    ansbox.appendChild(el("label", "lbl", L.answer));
+    ansbox.firstChild.style.marginTop = "0";
+    ta = el("textarea"); ta.id = "answer"; ansbox.firstChild.htmlFor = ta.id; ansbox.appendChild(ta);
+    ta.placeholder = L.paste;
+    ta.addEventListener("input", clearText);
+  }
 }
 function clearText(){ if (ta.classList.contains("bad")) { ta.classList.remove("bad"); showError(""); } }
 function clearBad(box){ if (box.classList.contains("bad")) { box.classList.remove("bad"); sizeSoon(); } }
