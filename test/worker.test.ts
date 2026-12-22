@@ -117,7 +117,7 @@ test('settings, hooks and the history', { ...windows, timeout: 90000 }, async ()
     assert.deepEqual(((await worker.request('state')) as any).history, [])
 
     // With another app in front the popup opens and stays in the history after it closes.
-    await hook('stop', { last_assistant_message: '정리했습니다.\n이 폴더를 지울까요?' }, 'orca.exe')
+    await hook('stop', { last_assistant_message: '정리했습니다.\n이 폴더를 지울까요?' }, 'notepad.exe')
     await until(async () => ((await worker.request('state')) as any).history.length === 1)
     s = await worker.request('state')
     assert.equal(s.history[0].text, '이 폴더를 지울까요?')
