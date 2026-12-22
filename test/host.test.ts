@@ -1,6 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
-// Run by `orca plugin test .` with Orca's own test host and in CI with scripts/orca_testing.mjs: both must answer the same.
+// `orca plugin test .` runs this with Orca's own test host, CI with scripts/orca_testing.mjs: both must pass.
 const mount = async (host: any, extra: (orca: any) => void = () => {}) => {
   let orca: any
   let stopped = 0
@@ -23,10 +23,13 @@ test('settings are kept, announced and recorded', async () => {
   await worker.deactivate()
 })
 
-test('an undefined setting and a missing capability are refused', async () => {
+test('a setting that is not JSON and a missing capability are refused', async () => {
   const { orca, worker } = await mount(own())
-  await assert.rejects(async () => orca.settings.set('paused', undefined), { code: 'invalid_params' })
-  assert.deepEqual(worker.refusals.map((r: any) => [r.method, r.code]), [['settings.set', 'invalid_params']])
+  for (const wrong of [undefined, NaN, new Date(), () => {}]) {
+    await assert.rejects(async () => orca.settings.set('popupSeconds', wrong), { code: 'invalid_params' })
+  }
+  assert.deepEqual(worker.refusals.map((r: any) => [r.method, r.code]), Array(4).fill(['settings.set', 'invalid_params']))
+  await orca.settings.set('popupSeconds', { list: [1, 'a', null, false] })
   await worker.deactivate()
   const bare = await mount(mockHost({ capabilities: [] }))
   await assert.rejects(async () => bare.orca.settings.get(), { code: 'capability_denied' })
@@ -51,7 +54,9 @@ test('requests and commands reach the worker until it stops', async () => {
   await assert.rejects(async () => worker.request('echo', 1), { code: 'unknown_method' })
 })
 
-test('unknown hooks and commands missing from orca-plugin.json are refused', async () => {
-  await assert.rejects(mount(own(), (orca) => orca.hooks.on('not.a.hook', () => {})), TypeError)
+test('unknown hooks, missing handlers and commands missing from orca-plugin.json are refused', async () => {
+  await assert.rejects(mount(own(), (orca) => orca.hooks.on('not.a.hook', () => {})), /unknown hook/)
+  await assert.rejects(mount(own(), (orca) => orca.panels.handle('state', undefined)), TypeError)
+  await assert.rejects(mount(own(), (orca) => orca.hooks.on('agent.tool.before', undefined)), TypeError)
   await assert.rejects(mount(own(), (orca) => orca.commands.register('not.listed', () => {})), /undeclared command not\.listed/)
 })

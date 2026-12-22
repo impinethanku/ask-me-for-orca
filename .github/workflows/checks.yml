@@ -12,7 +12,7 @@ jobs:
   # Each job runs every popup test; check_ran.py fails if an expected test didn't run
   # or was skipped without an entry in scripts/allowed_skips.json for that OS.
   # Worker tests. scripts/orca_testing.mjs stands in for orca/testing, which ships inside the Orca app.
-  # Most of them run only on Windows, one only on Linux.
+  # Many of test/worker.test.ts run only on Windows, one only on Linux.
   worker:
     strategy:
       fail-fast: false

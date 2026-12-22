@@ -1,9 +1,10 @@
 // `orca/testing` for CI. The real one ships inside the Orca app, and the npm package named `orca` is something else.
 //   node --import ./scripts/orca_testing.mjs --test "test/*.test.ts"
-// It covers only what test/worker.test.ts and test/asks.test.ts use. test/host.test.ts passes with
-// `orca plugin test .` too, so it shows when this file and Orca answer differently.
+// It covers only what the tests in test/ use. test/host.test.ts holds the answers both must give:
+// run it with `orca plugin test .` as well after changing this file.
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
+import { isDeepStrictEqual } from 'node:util'
 
 export { default as assert } from 'node:assert/strict'
 export { test } from 'node:test'
@@ -16,7 +17,7 @@ const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', i
 const failure = (code, message) => Object.assign(new Error(message), { code })
 const isJson = (value) => {
   try {
-    return JSON.stringify(value) !== undefined
+    return isDeepStrictEqual(JSON.parse(JSON.stringify(value)), value) // Not NaN, a Date or an undefined field.
   } catch {
     return false
   }
@@ -63,22 +64,28 @@ export async function mountWorker(module, { host = mockHost() } = {}) {
   if (typeof module.default !== 'function') throw new TypeError('mountWorker: the module has no default-exported activate(orca) function')
   const handlers = new Map()
   const commands = new Map()
-  const into = (map) => (name, run) => {
+  const mustRun = (where, run) => {
+    if (typeof run !== 'function') throw new TypeError(`${where}: the handler is not a function`)
+  }
+  const into = (where, map) => (name, run) => {
+    mustRun(where, run)
     map.set(name, run)
     return { dispose: () => map.delete(name) }
   }
   // Hooks and events are only checked by name here: the tests call asks.mjs directly for what they do.
-  const known = (kind, names) => (name) => {
-    if (!names.includes(name)) throw new TypeError(`orca.${kind}.on: ${name} is not in orca-plugin.json`)
+  // Orca knows its own hook names; here the ones in orca-plugin.json stand for them.
+  const known = (where, names) => (name, run) => {
+    if (!names.includes(name)) throw new TypeError(`${where}: unknown hook or event ${name}`)
+    mustRun(where, run)
     return { dispose() {} }
   }
   await module.default({
-    log() {},
+    log: (line) => console.error(`[worker] ${line}`), // The reason behind a test that only says "timed out".
     settings: host.settings,
-    panels: { handle: into(handlers), post() {} },
-    commands: { register: into(commands) },
-    hooks: { on: known('hooks', contributes.hooks.map((h) => h.event)) },
-    events: { on: known('events', contributes.events.map((e) => e.on)) }
+    panels: { handle: into('orca.panels.handle', handlers), post() {} },
+    commands: { register: into('orca.commands.register', commands) },
+    hooks: { on: known('orca.hooks.on', contributes.hooks.map((h) => h.event)) },
+    events: { on: known('orca.events.on', contributes.events.map((e) => e.on)) }
   })
   const extra = [...commands.keys()].find((id) => !contributes.commands.some((c) => c.id === id))
   if (extra) throw new Error(`registered undeclared command ${extra}: list it in contributes.commands`)

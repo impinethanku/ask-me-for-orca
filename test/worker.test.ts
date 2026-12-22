@@ -149,8 +149,11 @@ test('settings, hooks and the history', { ...windows, timeout: 90000 }, async ()
 test('dead popup clears all markers without touching live or reopened sessions', { timeout: 60000 }, async () => {
   // Starting the worker copies the popup into the app folder; the test above does it on Windows only.
   const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
-  await worker.request('state')
-  await worker.deactivate()
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+  } finally {
+    await worker.deactivate()
+  }
   const live = join(app, 'live')
   await mkdir(live, { recursive: true })
   const flags = ['json', 'min', 'open', 'typing', 'hold']
