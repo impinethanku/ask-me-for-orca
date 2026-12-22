@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access, utimes } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { watch } from 'node:fs'
 import { homedir } from 'node:os'
@@ -604,7 +604,7 @@ test('turning the plugin off while a file is held puts the rest in place once', 
   const copied = log.done.filter((step) => step.startsWith('cp')).map((step) => step.slice(3))
   const renamed = log.done.filter((step) => step.startsWith('rename')).map((step) => step.slice(7))
   assert.equal(renamed[0], renamed[1], renamed.join()) // The held one first, once more.
-  assert.deepEqual(renamed.slice(1).map((name) => name.replace(/\.part$/, '')), copied)
+  assert.deepEqual(renamed.slice(1).map((name) => name.replace(/\.\d+-[0-9a-f]+\.part$/, '')), copied) // Each start's own temporary name.
   assert.deepEqual(await leftovers(), [])
 })
 
@@ -685,6 +685,76 @@ test('a file that fails for another reason while files are put in place leaves t
     assert.deepEqual(await leftovers(), [])
   } finally {
     files.restore()
+  }
+})
+
+// A worker turned off, or another Orca, cleans up its temporary files while a new start copies to the same folder.
+test("another start's cleanup leaves this start's temporary files alone", { timeout: 60000 }, async () => {
+  const real = { ...main.appFiles }
+  const release = { first: () => {}, second: () => {} }
+  const gate = {
+    first: new Promise<void>((resolve) => (release.first = resolve)),
+    second: new Promise<void>((resolve) => (release.second = resolve))
+  }
+  let phase = 'first'
+  let copies = 0
+  let waiting = ''
+  main.appFiles.cp = async (...args: any[]) => {
+    if (phase === 'first' && ++copies === 2) {
+      waiting = 'first'
+      await gate.first // The first start has one file ready under its temporary name...
+      throw Object.assign(new Error('ENOENT: made up for the test'), { code: 'ENOENT' }) // ...and removes it now.
+    }
+    return real.cp(...args)
+  }
+  let renames = 0
+  main.appFiles.rename = async (...args: any[]) => {
+    if (phase === 'second' && ++renames === 1) {
+      waiting = 'second'
+      await gate.second // Every file of the second start is ready under its temporary name.
+    }
+    return real.rename(...args)
+  }
+  const workers: any[] = []
+  try {
+    workers.push(await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) }))
+    await until(() => waiting === 'first')
+    phase = 'second'
+    workers.push(await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) }))
+    await until(() => waiting === 'second')
+    release.first()
+    assert.match(((await workers[0].request('state')) as any).problem, /^ENOENT/)
+    release.second()
+    assert.equal(((await workers[1].request('state')) as any).problem, '')
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    release.first()
+    release.second()
+    Object.assign(main.appFiles, real)
+    for (const worker of workers) await worker.deactivate()
+  }
+})
+
+test('temporary files left by workers that no longer run are removed, not those of running ones', { timeout: 60000 }, async () => {
+  await mkdir(app, { recursive: true })
+  const name = (tag: string) => join(app, `ask_popup.py.${tag}.part`)
+  const dead = name('999999-0a1b2c3d')
+  const running = name(`${process.ppid}-0a1b2c3d`) // Another worker, still running.
+  const mine = name(`${process.pid}-0a1b2c3d`) // An earlier start in this process: it removes its own.
+  const fresh = join(app, 'ask_popup.py.part') // An earlier version's, maybe still copying.
+  const old = join(app, 'plugin_bridge.py.part')
+  for (const file of [dead, running, mine, fresh, old]) await writeFile(file, 'left')
+  const hour = Date.now() / 1000 - 3600
+  await utimes(old, hour, hour)
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.equal(await exists(dead), false)
+    assert.equal(await exists(old), false)
+    for (const file of [running, mine, fresh]) assert.equal(await exists(file), true, file)
+  } finally {
+    await worker.deactivate()
+    for (const file of [dead, running, mine, fresh, old]) await rm(file, { force: true })
   }
 })
 

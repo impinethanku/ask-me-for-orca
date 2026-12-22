@@ -5,7 +5,7 @@
  * other agents' questions (see asks.mjs).
  */
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { watch } from 'node:fs'
 import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -147,7 +147,27 @@ export async function popup(mode, input, stillWaiting = () => true) {
 
 export const appFiles = { cp, rename } // The tests make the copy fail the way Windows does.
 
-const partOf = (name) => join(APP, `${name}.part`)
+// Each start's temporary names carry its process id and a token of its own, so a worker still cleaning up
+// after it was turned off, or another Orca using the same folder, never takes or removes this start's files.
+const partOf = (copy, name) => join(APP, `${name}.${copy.tag}.part`)
+const PART = /\.(\d+)-[0-9a-f]+\.part$/
+// `<name>.part`, from versions before the token, says no process: it is left alone while a copy may still use it.
+const OLD_PART_MS = 10 * 60 * 1000
+
+/**
+ * Removes the temporary files a worker that no longer runs left in APP (ended while copying, say). Those of
+ * a running process stay, this one's too: an earlier start in this process removes its own.
+ */
+async function clearParts() {
+  for (const name of await readdir(APP).catch(() => [])) {
+    if (!name.endsWith('.part')) continue
+    const file = join(APP, name)
+    const pid = Number(PART.exec(name)?.[1])
+    const left = pid ? pid !== process.pid && !alive(pid)
+      : await stat(file).then((found) => Date.now() - found.mtimeMs > OLD_PART_MS, () => false)
+    if (left) await rm(file, { recursive: true, force: true }).catch(() => {})
+  }
+}
 
 /**
  * Copies the popup into APP, once. Every file is copied to a temporary name first, and only when all
@@ -164,9 +184,9 @@ async function copyOnce(copy, signal) {
   for (const name of names) {
     if (copy.done.has(name) || copy.ready.has(name)) continue
     try {
-      await appFiles.cp(join(SOURCE, name), partOf(name), { recursive: true })
+      await appFiles.cp(join(SOURCE, name), partOf(copy, name), { recursive: true })
     } catch (error) {
-      await rm(partOf(name), { recursive: true, force: true }).catch(() => {})
+      await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
       throw error
     }
     copy.ready.add(name)
@@ -175,7 +195,7 @@ async function copyOnce(copy, signal) {
   copy.placing = true
   for (const name of names) {
     if (copy.done.has(name)) continue
-    await appFiles.rename(partOf(name), join(APP, name))
+    await appFiles.rename(partOf(copy, name), join(APP, name))
     copy.ready.delete(name)
     copy.done.add(name)
   }
@@ -198,7 +218,7 @@ async function placeRest(copy) {
   for (const name of [...copy.ready]) {
     for (;;) {
       try {
-        await appFiles.rename(partOf(name), join(APP, name))
+        await appFiles.rename(partOf(copy, name), join(APP, name))
         copy.ready.delete(name)
         copy.done.add(name)
         break
@@ -219,7 +239,8 @@ async function placeRest(copy) {
  * not yet in place if Orca ends the worker before then; the next start copies all of them again.
  */
 async function copyApp(signal) {
-  const copy = { done: new Set(), ready: new Set(), placing: false }
+  const copy = { done: new Set(), ready: new Set(), placing: false, tag: `${process.pid}-${randomBytes(4).toString('hex')}` }
+  await clearParts()
   try {
     for (let tries = 1; ; tries++) {
       signal.throwIfAborted()
@@ -232,7 +253,7 @@ async function copyApp(signal) {
     }
   } catch (error) {
     if (copy.placing) await placeRest(copy)
-    for (const name of copy.ready) await rm(partOf(name), { recursive: true, force: true }).catch(() => {})
+    for (const name of copy.ready) await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
     throw error
   }
 }
