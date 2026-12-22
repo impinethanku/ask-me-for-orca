@@ -724,7 +724,17 @@ class OpenChatTests(unittest.TestCase):
                     self.assertEqual(self.open(cwd, sid=member), (reason, []))
                     self.assertEqual(self.open(cwd, sid="orca_session_id:" + member), (reason, []))
                 with patch.object(ask_popup.subprocess, "run", side_effect=AssertionError("ran the CLI")):
-                    self.assertEqual(plugin_bridge.chat({"chat": member, "cwd": "C:\\work"}), {"error": reason})
+                    # Shown in the panel as where to answer, not as a failure.
+                    self.assertEqual(plugin_bridge.chat({"chat": member, "cwd": "C:\\work"}), {"error": "", "notice": reason})
+
+    def test_a_real_failure_reaches_the_panel_as_an_error(self):
+        gone = {"ok": False, "error": {"message": "No agent s1"}}
+
+        def run(command, **_):
+            return subprocess.CompletedProcess(command, 1, json.dumps(gone).encode(), b"")
+        with patch.multiple(ask_popup, create=True, mode="plugin", log=lambda _: None), \
+                patch.object(ask_popup.subprocess, "run", run):
+            self.assertEqual(plugin_bridge.chat({"chat": "s1", "cwd": "C:\\work"}), {"error": "No agent s1"})
 
 
 

@@ -8,8 +8,8 @@ import { texts } from './texts'
 
 const state = atom<State | null>(null)
 const failed = atom('')
-/** Why the last press in the list did nothing. */
-const openError = atom<{ what: 'chat' | 'draft' | 'pause'; why: string } | null>(null)
+/** Why the last press in the list did nothing, or, with notice, what to do instead (a bot group room's chat). */
+const openError = atom<{ what: 'chat' | 'draft' | 'pause'; why: string; notice?: boolean } | null>(null)
 /** The settings' folded groups, and the fields in each. */
 const GROUPS = {
   skipGroup: ['skipApps', 'skipFolders'],
@@ -36,13 +36,16 @@ type T = (typeof texts)['en']
 
 async function open(what: 'chat' | 'draft', id: string) {
   set(openError, null)
-  let why
+  let why, notice
   try {
-    why = (await plugin.request(what, { id })).error
+    const got: { error?: string; notice?: string } = await plugin.request(what, { id })
+    why = got.error
+    notice = got.notice
   } catch (error) {
     why = String((error as Error).message)
   }
   if (why) set(openError, { what, why })
+  else if (notice) set(openError, { what, why: notice, notice: true })
 }
 
 async function pause(paused: boolean) {
@@ -322,7 +325,7 @@ export default function Panel() {
             <Box shrink={false}><Switch label={s.paused ? t.off : t.on} checked={!s.paused} onChange={(on) => pause(!on)} /></Box>
             <Button size="sm" variant="ghost" tooltip={t.previewHelp} onPress={() => plugin.request('preview')}>{t.preview}</Button>
           </Row>
-          {notOpened ? <Callout tone="danger" title={{ chat: t.chatFailed, draft: t.draftFailed, pause: t.pauseFailed }[notOpened.what]}>{notOpened.why}</Callout> : null}
+          {notOpened?.notice ? <Callout>{notOpened.why}</Callout> : notOpened ? <Callout tone="danger" title={{ chat: t.chatFailed, draft: t.draftFailed, pause: t.pauseFailed }[notOpened.what]}>{notOpened.why}</Callout> : null}
         </Stack></Box>
         <Stack gap="xs">
           {s.history.length ? (

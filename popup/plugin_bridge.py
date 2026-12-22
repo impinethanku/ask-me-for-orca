@@ -25,6 +25,7 @@ import lifecycle
 import live
 import manage_hooks
 import opencode
+import orca_tab
 from popup_session import PopupSession
 
 
@@ -154,7 +155,11 @@ def form(_):
 
 
 def chat(given):
-    return {"error": ask_popup.open_chat(given.get("chat") or "", given.get("cwd") or "", given.get("terminal") or "")}
+    sid, terminal = given.get("chat") or "", given.get("terminal") or ""
+    why = ask_popup.open_chat(sid, given.get("cwd") or "", terminal)
+    # A bot group room can't be opened yet: what open_chat says then is where to answer, not a failure.
+    room = not terminal and sid.removeprefix("orca_session_id:").startswith(orca_tab.GROUP_CHAT)
+    return {"error": "", "notice": why} if room else {"error": why}
 
 
 def draft(given):
