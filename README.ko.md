@@ -238,6 +238,11 @@ python3 ~/.ask-popup-orca/app/manage_hooks.py uninstall
 
 </details>
 
+## 다른 Orca 플러그인
+
+- [CoT](https://github.com/impinethanku/cot-for-orca): 에이전트의 생각을 채팅 옆에 펼쳐 둡니다
+- [Speak to Me](https://github.com/impinethanku/speak-to-me-for-orca): 새 답을 소리 내어 읽어 줍니다
+
 ## 의견
 
 버그를 찾았거나 제안 사항이 있으면 [이슈](https://github.com/impinethanku/ask-me-for-orca/issues)를 남겨 주세요.

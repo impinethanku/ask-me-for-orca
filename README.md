@@ -208,6 +208,11 @@ python3 ~/.ask-popup-orca/app/manage_hooks.py uninstall
 
 </details>
 
+## More for Orca
+
+- [CoT](https://github.com/impinethanku/cot-for-orca): keep your agent's thoughts open beside the chat
+- [Speak to Me](https://github.com/impinethanku/speak-to-me-for-orca): hear new replies read aloud
+
 ## Feedback
 
 If you find a bug or have a suggestion, please leave an [issue](https://github.com/impinethanku/ask-me-for-orca/issues).
