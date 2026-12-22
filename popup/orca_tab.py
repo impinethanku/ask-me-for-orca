@@ -21,9 +21,11 @@ import lifecycle
 
 TAB = "structured-agent-session-"
 GROUP_CHAT = "bot-group-member-"  # A bot's group room: its open tab has another id, so it is never matched.
-CHECK_SEC = 0.25  # How often the record is read while a popup is open: about 1 ms each (open, two queries, close).
+CHECK_SEC = 0.25  # How often the cheap checks run: the records' times and sizes, and on Windows the front window.
+READ_GAP_SEC = 0.5  # Least time between reads while Orca keeps writing: a read of a real record takes about 10 ms.
 DWELL_SEC = 0.5  # How long the chat has to stay open, with Orca in front, before the popup closes.
-BEHIND_SEC = 1.0  # The chat is open but Orca is behind another app: ask for the front window less often.
+BEHIND_SEC = 1.0  # Orca is behind another app: ask for the front window less often.
+FRONT_FIRST = os.name == "nt"  # The front window is one cheap call on Windows; on macOS and Linux it starts processes.
 
 
 def data_folder():
@@ -40,26 +42,31 @@ def data_folder():
     return Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "orca"
 
 
-def written(db):
-    """When Orca last wrote this profile's record. In WAL mode a write goes to the -wal file first."""
-    times = []
-    for path in (db, db.with_name(db.name + "-wal")):
-        try:
-            times.append(path.stat().st_mtime)
-        except (OSError, ValueError):  # ValueError: a folder name with a NUL in it.
-            pass
-    return max(times) if times else None
+def stamp(folder=None):
+    """Each profile's record and its -wal (in WAL mode a write goes there first) as (path, time, size): a change
+    here is the only sign that the open tab may have changed. None when the folder can't be listed."""
+    found = []
+    try:
+        for db in Path(folder or data_folder(), "profiles").glob("*/profile-state.db"):
+            for path in (db, db.with_name(db.name + "-wal")):
+                try:
+                    info = path.stat()
+                except (OSError, ValueError):  # ValueError: a folder name with a NUL in it.
+                    continue
+                found.append((str(path), info.st_mtime_ns, info.st_size))
+    except (OSError, ValueError):
+        return None
+    return sorted(found)
 
 
 def state_db(folder=None):
     """The record of the profile in use. With several profiles, the one Orca wrote last: Orca writes the open tab
     there within a moment of every switch, and a profile nobody is looking at is not written."""
-    try:
-        found = [(written(db), db) for db in Path(folder or data_folder(), "profiles").glob("*/profile-state.db")]
-    except (OSError, ValueError):
-        return None
-    found = [(when, db) for when, db in found if when is not None]
-    return max(found)[1] if found else None
+    written = {}
+    for path, when, _ in stamp(folder) or ():
+        db = path[:-len("-wal")] if path.endswith("-wal") else path
+        written[db] = max(written.get(db, when), when)
+    return Path(max((when, db) for db, when in written.items())[1]) if written else None
 
 
 def parsed(value):
@@ -105,7 +112,7 @@ def open_chat(db):
             if len(shown) != 1:
                 return ""  # None written, or the two disagree.
             workspace = shown.pop()
-            if not isinstance(workspace, str) or not workspace:
+            if not workspace:
                 return ""
             group_id = part("activeGroupIdByWorktree", workspace)
             groups, tabs = part("tabGroups", workspace), part("unifiedTabs", workspace)
@@ -147,13 +154,17 @@ def showing(chat, folder=None):
 
 class Watch:
     """Says when the user has come back to the chat that asked: it is the open tab and Orca is the front window,
-    for DWELL_SEC, so passing through it on the way to another chat doesn't count. Orca's front window is asked
-    only while the chat is open (on macOS and Linux each ask starts processes), and less often while Orca is behind."""
+    for DWELL_SEC, so passing through it on the way to another chat doesn't count. A popup can stay folded for hours,
+    so the record is read only when its files change (at most every READ_GAP_SEC) or, on Windows, when Orca comes to
+    the front; nothing is read on Windows while Orca is behind. On macOS and Linux the front window is asked only
+    while the chat was found open: going back to a chat already open changes nothing in the record."""
 
     def __init__(self, chat, in_front, folder=None):
         self.chat, self.in_front, self.folder = usable(chat), in_front, folder
         self.due = 0.0
         self.since = None
+        self.front = False  # Orca was in front at the last ask (Windows).
+        self.read, self.read_at, self.open = object(), float("-inf"), False  # Files when last read, when, result.
 
     def back(self, now=None):
         """Any problem reading the record or asking for the front window means "not known": the popup stays open."""
@@ -170,13 +181,27 @@ class Watch:
         if now < self.due:
             return False
         self.due = now + CHECK_SEC
-        if not showing(self.chat, self.folder):
+        came = False
+        if FRONT_FIRST:
+            front = self.in_front()
+            came, self.front = front and not self.front, front
+            if not front:
+                return self.behind(now)
+        files = stamp(self.folder)
+        if came or files != self.read and now - self.read_at >= READ_GAP_SEC:
+            self.read, self.read_at, self.open = files, now, showing(self.chat, self.folder)
+        if not self.open:
             self.since = None
             return False
-        if not self.in_front():
-            self.since = None
-            self.due = now + BEHIND_SEC
-            return False
+        if not FRONT_FIRST and not self.in_front():
+            return self.behind(now)
+        if files != self.read:
+            return False  # Orca wrote since the last read: the chat may be gone, so wait for the next read.
         if self.since is None:
             self.since = now
         return now - self.since >= DWELL_SEC
+
+    def behind(self, now):
+        self.since = None
+        self.due = now + BEHIND_SEC
+        return False

@@ -23,6 +23,17 @@ import live
 import orca_tab
 import plugin_bridge
 
+
+
+def setUpModule():
+    """Run inside an Orca chat, ORCA_USER_DATA_PATH names the real Orca folder: point it at an empty one."""
+    empty = tempfile.mkdtemp(prefix="no_orca_")
+    env = patch.dict(os.environ, {"ORCA_USER_DATA_PATH": empty})
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    unittest.addModuleCleanup(shutil.rmtree, empty, ignore_errors=True)
+
+
 BOT = "folder:5b1c0f3e-0000-4000-8000-000000000001"
 REPO = "6d2a9e41-0000-4000-8000-000000000002::C:/work/repo"
 
@@ -216,15 +227,22 @@ class RecordTests(unittest.TestCase):
 
 
 class WatchTests(unittest.TestCase):
-    """How long the chat has to stay open, and how often the front window is asked."""
+    """How long the chat has to stay open, and how often the front window is asked. Orca writes its record when
+    the open tab changes, so here the record's files change with it. The macOS and Linux way unless a test says."""
 
     def setUp(self):
         self.open = True
         self.front = True
         self.asked = 0
-        p = patch.object(orca_tab, "showing", lambda chat, folder=None: self.open and chat == "chat-a")
-        p.start()
-        self.addCleanup(p.stop)
+        self.reads = 0
+
+        def showing(chat, folder=None):
+            self.reads += 1
+            return self.open and chat == "chat-a"
+        for name, value in (("showing", showing), ("stamp", lambda folder=None: self.open), ("FRONT_FIRST", False)):
+            p = patch.object(orca_tab, name, value)
+            p.start()
+            self.addCleanup(p.stop)
 
     def in_front(self):
         self.asked += 1
@@ -266,6 +284,53 @@ class WatchTests(unittest.TestCase):
             self.assertFalse(watch.back(step / 10))
         self.assertEqual(self.asked, 0)
 
+    def assert_closes_on_coming_back(self, windows):
+        """The chat is already open in Orca and the user is in another app; coming back changes nothing in the record."""
+        self.front = False
+        with patch.object(orca_tab, "FRONT_FIRST", windows):
+            watch = orca_tab.Watch("chat-a", self.in_front)
+            for step in range(50):
+                self.assertFalse(watch.back(step / 10))
+            self.front = True
+            now, closed = 5.0, None
+            while closed is None and now < 10:
+                if watch.back(now):
+                    closed = now
+                now = round(now + 0.1, 3)
+        self.assertIsNotNone(closed)
+        self.assertLessEqual(closed - 5.0, orca_tab.BEHIND_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC)
+        return watch
+
+    def test_coming_back_to_a_chat_already_open_closes(self):
+        self.assert_closes_on_coming_back(windows=False)
+        self.assertEqual(self.reads, 1)  # Read once; after that only the front window is asked.
+
+    def test_windows_coming_back_to_a_chat_already_open_closes(self):
+        self.assert_closes_on_coming_back(windows=True)
+        self.assertEqual(self.reads, 1)  # Read once, when Orca came to the front.
+
+    def test_windows_reads_nothing_while_orca_is_behind(self):
+        self.front = False
+        changes = iter(range(10 ** 6))
+        with patch.object(orca_tab, "FRONT_FIRST", True), patch.object(orca_tab, "stamp", lambda folder=None: next(changes)):
+            watch = orca_tab.Watch("chat-a", self.in_front)
+            for step in range(100):
+                self.assertFalse(watch.back(step / 10))
+        self.assertEqual(self.reads, 0)
+        self.assertLessEqual(self.asked, 10 / orca_tab.BEHIND_SEC + 1)
+
+    def test_a_record_still_being_written_is_read_again_before_closing(self):
+        changes = iter(range(10 ** 6))
+        with patch.object(orca_tab, "stamp", lambda folder=None: next(changes)):  # Orca writes all the time.
+            watch = orca_tab.Watch("chat-a", self.in_front)
+            now, closed = 0.0, None
+            while closed is None and now < 5:
+                if watch.back(now):
+                    closed = now
+                now = round(now + 0.1, 3)
+        self.assertIsNotNone(closed)  # A record that never rests still lets the popup close.
+        self.assertLessEqual(closed, orca_tab.DWELL_SEC + orca_tab.READ_GAP_SEC + orca_tab.CHECK_SEC)
+
     def test_a_problem_while_watching_keeps_the_popup(self):
         def broken(*args):
             raise TypeError("unhashable type: 'dict'")
@@ -277,6 +342,61 @@ class WatchTests(unittest.TestCase):
         with patch.object(orca_tab, "showing", side_effect=AssertionError("read")):
             for chat in ("", None, "bot-group-member-x"):
                 self.assertFalse(orca_tab.Watch(chat, self.in_front).back(1.0))
+
+
+class WatchCostTests(unittest.TestCase):
+    """What an open popup costs over 10 minutes while another chat is open: reads of the record, and processes
+    started to ask for the front window (two per ask on macOS and Linux, none on Windows). A fake clock in steps
+    of run_ui's loop; the record either rests or is written every CHECK_SEC."""
+    MINUTES = 10
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="orca_cost_"))
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        self.db = make_record(self.folder, "chat-b")
+        self.reads = self.asks = 0
+        real = orca_tab.open_chat
+
+        def open_chat(db):
+            self.reads += 1
+            return real(db)
+        p = patch.object(orca_tab, "open_chat", open_chat)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_for(self, windows, front, written):
+        def in_front():
+            self.asks += 1
+            return front
+        seconds = self.MINUTES * 60
+        with patch.object(orca_tab, "FRONT_FIRST", windows, create=True):
+            watch = orca_tab.Watch("chat-a", in_front, self.folder)
+            for step in range(seconds * 10):
+                now = step / 10
+                if written and step % round(orca_tab.CHECK_SEC * 10) == 0:
+                    ns = 10 ** 18 + step * 10 ** 6
+                    os.utime(self.db, ns=(ns, ns))
+                self.assertFalse(watch.back(now))
+        return self.reads, 0 if windows else 2 * self.asks
+
+    def assert_cost(self, windows, front, written, reads, processes):
+        got_reads, got_processes = self.run_for(windows, front, written)
+        self.assertLessEqual(got_reads, reads)
+        self.assertLessEqual(got_processes, processes)
+
+    def test_orca_behind(self):
+        gap = self.MINUTES * 60 / orca_tab.READ_GAP_SEC + 1
+        for windows, written, reads in ((True, False, 0), (True, True, 0), (False, False, 1), (False, True, gap)):
+            with self.subTest(windows=windows, written=written):
+                self.reads = self.asks = 0
+                self.assert_cost(windows, False, written, reads, 0)
+
+    def test_orca_in_front_on_another_chat(self):
+        gap = self.MINUTES * 60 / orca_tab.READ_GAP_SEC + 1
+        for windows, written, reads in ((True, False, 1), (True, True, gap), (False, False, 1), (False, True, gap)):
+            with self.subTest(windows=windows, written=written):
+                self.reads = self.asks = 0
+                self.assert_cost(windows, True, written, reads, 0)
 
 
 class FakeWindow:
