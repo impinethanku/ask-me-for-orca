@@ -511,7 +511,14 @@ export default async function activate(orca) {
       const unchanged = (key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
       for (const [key, value] of Object.entries(pending.values)) {
         if (!unchanged(key)) continue
-        await orca.settings.set(key, value)
+        try {
+          await orca.settings.set(key, value)
+        } catch (error) {
+          // Refused by Orca (too long for it, say): Orca keeps its own, which applySettings saves. Failed because
+          // the plugin was turned off, it is given again at the next start.
+          if (off()) return
+          orca.log(`settings: ${key} from ${pending.from} was not taken: ${error.message}`)
+        }
         if (off()) return
       }
       await rm(PENDING, { force: true })

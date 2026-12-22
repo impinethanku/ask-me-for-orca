@@ -1090,6 +1090,68 @@ test('settings handed over without what Orca had reach Orca although Orca gives 
   }
 })
 
+// Orca's settings.set refuses a value that does not fit orca-plugin.json (too long, say) with `<key> <reason>`:
+// `refuse`, given each key Orca is to get, stands for it, and may turn the plugin off with `off`.
+async function refused(refuse: (key: string, off: () => void) => void, test: (worker: any, host: any, logs: string[]) => Promise<void>) {
+  const saved = await readFile(local).catch(() => null)
+  await mkdir(app, { recursive: true })
+  await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+  await writeFile(pending, JSON.stringify({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: defaults }))
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
+  const logs: string[] = []
+  let worker: any
+  const module = {
+    ...main,
+    default: (given: any) => main.default({
+      ...given,
+      log: (line: string) => void logs.push(line),
+      settings: {
+        ...given.settings,
+        set: async (key: string, value: unknown) => {
+          refuse(key, () => void worker?.deactivate())
+          return given.settings.set(key, value)
+        }
+      }
+    })
+  }
+  try {
+    worker = await mountWorker(module, { host })
+    await test(worker, host, logs)
+  } finally {
+    await worker?.deactivate()
+    await rm(pending, { force: true })
+    if (saved) await writeFile(local, saved)
+    else await rm(local, { force: true })
+  }
+}
+
+test('a handed-over setting Orca refuses is logged and holds back neither the others nor the start', { timeout: 60000 }, async () => {
+  await refused((key) => {
+    if (key === 'skipApps') throw Object.assign(new Error('skipApps is too long'), { code: 'invalid_params' })
+  }, async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set'), [{ key: 'language', value: 'ko' }, { key: 'focusApp', value: 'Terminal' }])
+    assert.equal(logs.filter((line) => line.includes('skipApps') && line.includes('skipApps is too long')).length, 1, logs.join('\n'))
+    assert.equal(await exists(pending), false)
+    const file = JSON.parse(await readFile(local, 'utf8'))
+    assert.deepEqual(file.SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['orca']) // What Orca kept.
+    assert.equal(file.LANGUAGE, 'ko')
+  })
+})
+
+test('a handed-over setting that failed because the plugin was turned off is given again', { timeout: 60000 }, async () => {
+  await refused((key, off) => {
+    if (key !== 'language') return
+    off()
+    throw new Error('the worker was stopped')
+  }, async (worker, host, logs) => {
+    await assert.rejects(worker.request('state'), /turned off/) // Answered once the start has ended.
+    assert.deepEqual(host.callsOf('settings.set'), [])
+    assert.deepEqual(logs.filter((line) => line.includes('was not taken')), [])
+    assert.equal(JSON.parse(await readFile(pending, 'utf8')).values.language, 'ko')
+  })
+})
+
 // Turned off when Orca's settings are read (applySettings) or when a bridge action starts: then none of the
 // actions in `never` runs, and no watcher or timer is started. A popup entry whose process is gone makes
 // refresh run the bridge's prune.
