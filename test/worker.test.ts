@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
+import { watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { after } from 'node:test'
 import { basename, join } from 'node:path'
@@ -383,9 +384,48 @@ test('a permission error outside Windows is named at once', { skip: process.plat
   }
 })
 
+// What activate must not do once the plugin is turned off, seen from outside the worker. Orca's settings
+// (applySettings, and init's values) are in host's calls; bridge init writes the settings file again from
+// the old copy (see the top of this file); on Linux the start removes two marks in live; the error goes to
+// the log; the watcher and the timers would stay active.
+const local = join(app, 'ask-popup.local.json')
+const marked = ['.no_xwayland_notice', '.screen_state']
+const active = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout' || name === 'FSEventWrap').length
+async function nothingAfterOff() {
+  const saved = await readFile(local).catch(() => null)
+  await rm(local, { force: true })
+  await mkdir(join(app, 'live'), { recursive: true })
+  for (const name of marked) await writeFile(join(app, 'live', name), '')
+  const lines: string[] = []
+  const error = console.error
+  console.error = (...args: any[]) => {
+    lines.push(args.join(' '))
+    error(...args)
+  }
+  const before = active()
+  // marks and init: whether the start was turned off before it removed the marks or ran bridge init.
+  return async (host: any, { marks = true, init = true } = {}) => {
+    await sleep(2000)
+    console.error = error
+    try {
+      assert.deepEqual(host.callsOf('settings.get'), [])
+      assert.deepEqual(host.callsOf('settings.set'), [])
+      if (init) assert.equal(await exists(local), false, 'bridge init ran')
+      if (marks && process.platform === 'linux') for (const name of marked) assert.equal(await exists(join(app, 'live', name)), true, name)
+      assert.deepEqual(lines.filter((line) => line.includes('] start: ')), [])
+      assert.ok(active() <= before, 'a watcher or a timer was started')
+    } finally {
+      for (const name of marked) await rm(join(app, 'live', name), { force: true })
+      if (saved) await writeFile(local, saved)
+    }
+  }
+}
+
 test('turning the plugin off stops copying again', { timeout: 60000 }, async () => {
   const copy = held(Infinity)
-  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  const checked = await nothingAfterOff()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  const worker = await mountWorker(main, { host })
   try {
     await until(() => copy.calls() > 0)
   } finally {
@@ -395,6 +435,7 @@ test('turning the plugin off stops copying again', { timeout: 60000 }, async () 
   await sleep(1500)
   copy.restore()
   assert.equal(copy.calls(), calls)
+  await checked(host)
 })
 
 const leftovers = async () => (await readdir(app)).filter((name) => name.endsWith('.part'))
@@ -577,6 +618,7 @@ test('turning the plugin off while the copy runs starts nothing after it', { tim
     if (++calls === 1) await gate
     return real(...args)
   }
+  const checked = await nothingAfterOff()
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
   const worker = await mountWorker(main, { host })
   try {
@@ -589,10 +631,82 @@ test('turning the plugin off while the copy runs starts nothing after it', { tim
   main.appFiles.cp = real
   assert.deepEqual(host.callsOf('settings.get'), [])
   assert.deepEqual(host.callsOf('settings.set'), [])
+  await checked(host)
+})
+
+// The popup files are put in place even so (see copyApp); what comes after them is not started.
+test('turning the plugin off while the files are put in place starts nothing after it', { timeout: 60000 }, async () => {
+  const real = main.appFiles.rename
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  let calls = 0
+  main.appFiles.rename = async (...args: any[]) => {
+    if (++calls === 1) await gate
+    return real(...args)
+  }
+  const checked = await nothingAfterOff()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  const worker = await mountWorker(main, { host })
+  try {
+    await until(() => calls > 0)
+  } finally {
+    await worker.deactivate()
+  }
+  release()
+  await until(() => calls > 1)
+  main.appFiles.rename = real
+  await checked(host)
+  assert.deepEqual(await leftovers(), [])
+})
+
+// Turned off the moment the last file is in place: on Linux while the start removes the marks in live,
+// elsewhere while bridge init runs, which writes the settings file again (so that is not checked there).
+test('turning the plugin off right after the copy starts nothing after it', { timeout: 60000 }, async () => {
+  const names = (await readdir(new URL('../popup', import.meta.url))).filter((name) =>
+    !(name === '__pycache__' || name === 'wv2' || name === 'live' || name === 'history' || name.startsWith('test_')))
+  const real = main.appFiles.rename
+  let calls = 0
+  let off = () => {}
+  main.appFiles.rename = async (...args: any[]) => {
+    await real(...args)
+    if (++calls === names.length) setImmediate(off) // After activate's own check that follows the copy.
+  }
+  const checked = await nothingAfterOff()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  const worker = await mountWorker(main, { host })
+  let stopped = false
+  off = () => void worker.deactivate().then(() => (stopped = true))
+  try {
+    await until(() => stopped)
+  } finally {
+    main.appFiles.rename = real
+    await worker.deactivate()
+  }
+  assert.equal(calls, names.length)
+  await checked(host, { marks: false, init: process.platform === 'linux' })
+})
+
+// Turned off while bridge init runs: it writes the settings file from the old copy and returns them for Orca.
+test('turning the plugin off while bridge init runs starts nothing after it', { timeout: 60000 }, async () => {
+  const checked = await nothingAfterOff()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  let worker: any
+  const seen = watch(app, (_, name) => {
+    if (name === 'ask-popup.local.json') void worker?.deactivate()
+  })
+  try {
+    worker = await mountWorker(main, { host })
+    await until(() => exists(local))
+  } finally {
+    seen.close()
+    await worker?.deactivate()
+  }
+  await checked(host, { marks: false, init: false })
 })
 
 test('turning the plugin off during the first beat starts nothing', { timeout: 60000 }, async () => {
   const copy = held(0)
+  const checked = await nothingAfterOff()
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
   const worker = await mountWorker(main, { host })
   await worker.deactivate() // ready is still writing the first beat.
@@ -600,6 +714,7 @@ test('turning the plugin off during the first beat starts nothing', { timeout: 6
   copy.restore()
   assert.equal(copy.calls(), 0)
   assert.deepEqual(host.callsOf('settings.get'), [])
+  await checked(host)
 })
 
 test('a file another process reads at the start is copied once it is let go', { ...windows, timeout: 60000 }, async () => {
