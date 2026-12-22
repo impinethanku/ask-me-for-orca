@@ -139,6 +139,7 @@
  "test_back_to_chat.WatchTests.test_a_chat_already_open_closes_only_after_coming_back",
  "test_back_to_chat.WatchTests.test_a_problem_while_watching_keeps_the_popup",
  "test_back_to_chat.WatchTests.test_a_record_still_being_written_is_read_again_before_closing",
+ "test_back_to_chat.WatchTests.test_back_from_another_app_through_a_tab_that_is_not_a_chat_closes",
  "test_back_to_chat.WatchTests.test_closes_within_a_second_of_staying",
  "test_back_to_chat.WatchTests.test_coming_back_to_a_chat_already_open_closes",
  "test_back_to_chat.WatchTests.test_front_window_is_asked_only_while_the_chat_is_open",

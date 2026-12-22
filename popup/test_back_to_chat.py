@@ -355,6 +355,25 @@ class WatchTests(unittest.TestCase):
                 self.assertLessEqual(closed - 8.0, orca_tab.BEHIND_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC)
                 self.assertLessEqual(self.reads - reads, 1)  # No more reads than before.
 
+    def test_back_from_another_app_through_a_tab_that_is_not_a_chat_closes(self):
+        """A terminal or file tab is open while the user is in another app; back in Orca, they open the chat."""
+        for windows in (False, True):
+            with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):
+                self.open, self.front = None, True  # A tab that is not a chat.
+                watch = orca_tab.Watch("chat-a", self.in_front)
+                for step in range(30):
+                    self.assertFalse(watch.back(step / 10))
+                self.front = False  # Another app.
+                for step in range(30, 80):
+                    self.assertFalse(watch.back(step / 10))
+                self.front = True  # Back in Orca, still on that tab.
+                for step in range(80, 110):
+                    self.assertFalse(watch.back(step / 10))
+                self.open = True  # Then on to the chat that asked.
+                closed = next((step / 10 for step in range(110, 200) if watch.back(step / 10)), None)
+                self.assertIsNotNone(closed)
+                self.assertLessEqual(closed - 11.0, orca_tab.DWELL_SEC + orca_tab.CHECK_SEC + 0.1)
+
     def test_not_knowing_is_not_having_been_elsewhere(self):
         for windows in (False, True):
             with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):

@@ -163,14 +163,15 @@ class Watch:
     popup appeared doesn't close it, and "not known" (the front window or the record couldn't be read) is not
     elsewhere. A popup can stay folded for hours,
     so the record is read only when its files change (at most every READ_GAP_SEC) or, on Windows, when Orca comes to
-    the front; nothing is read on Windows while Orca is behind. On macOS and Linux the front window is asked only
-    while the chat was found open: going back to a chat already open changes nothing in the record."""
+    the front; nothing is read on Windows while Orca is behind. On macOS and Linux the front window is asked while
+    the chat was found open, and while it is not until the user has been seen elsewhere: going to another app or back
+    changes nothing in the record."""
 
     def __init__(self, chat, in_front, folder=None):
         self.chat, self.in_front, self.folder = usable(chat), in_front, folder
         self.due = 0.0
         self.since = None
-        self.away = None  # When Orca was last found behind with the chat open (macOS and Linux).
+        self.away = None  # Since when the front window has been asked less often (macOS and Linux).
         self.front = False  # Orca was in front at the last ask (Windows).
         self.left = False  # The user was seen elsewhere since the popup appeared: another app, or another chat.
         self.read, self.read_at, self.open = object(), float("-inf"), False  # Files when last read, when, result.
@@ -202,8 +203,13 @@ class Watch:
             self.read, self.read_at, self.open = files, now, shown == self.chat
             self.left = self.left or bool(shown) and not self.open  # Another chat is open in Orca.
         if not self.open:
-            self.since = self.away = None
-            return False
+            self.since = None
+            if FRONT_FIRST or self.left:
+                self.away = None
+                return False
+            # macOS and Linux: going to another app changes nothing in the record, so until the user has been seen
+            # elsewhere the front window is asked here too, as rarely as while Orca is behind.
+            return self.behind(now, self.in_front())
         if not FRONT_FIRST:
             front = self.in_front()
             if not front:
