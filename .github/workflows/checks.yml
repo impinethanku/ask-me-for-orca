@@ -11,16 +11,21 @@ concurrency:
 jobs:
   # Each job runs every popup test; check_ran.py fails if an expected test didn't run
   # or was skipped without an entry in scripts/allowed_skips.json for that OS.
-  # Worker logic that runs without Orca: the other worker tests need orca/testing, which ships inside the Orca app.
+  # Worker tests. scripts/orca_testing.mjs stands in for orca/testing, which ships inside the Orca app.
+  # Most of them run only on Windows, one only on Linux.
   worker:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - run: node --test test/screen.test.ts
+      - run: node --import ./scripts/orca_testing.mjs --test "test/*.test.ts"
   windows:
     runs-on: windows-latest
     timeout-minutes: 15

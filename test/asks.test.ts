@@ -84,7 +84,7 @@ test('a chat question opens once and closes when it is answered in the chat', ()
 
 test('a terminal question follows its tool call; async ones wait for the end of the turn', () => {
   const { asks, shown, closed } = watcher()
-  const call = { agent: 'gemini', tool: 'ask_user', input: { question: 'Where?' }, terminalId: 't1', workspaceId: 'r1::C:\\work\\app' }
+  const call = { agent: 'gemini', tool: 'ask_user', input: { question: 'Where?' }, terminalId: 't1', workspaceId: 'r1::C:/work/app' }
   asks.tool({ ...call, agent: 'claude', tool: 'AskUserQuestion' }); asks.tool({ ...call, terminalId: undefined }); asks.tool({ ...call, tool: 'Bash' })
   assert.equal(shown.length, 0)
   asks.tool(call)

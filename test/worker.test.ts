@@ -146,7 +146,11 @@ test('settings, hooks and the history', { ...windows, timeout: 90000 }, async ()
   }
 })
 
-test('dead popup clears all markers without touching live or reopened sessions', async () => {
+test('dead popup clears all markers without touching live or reopened sessions', { timeout: 60000 }, async () => {
+  // Starting the worker copies the popup into the app folder; the test above does it on Windows only.
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  await worker.request('state')
+  await worker.deactivate()
   const live = join(app, 'live')
   await mkdir(live, { recursive: true })
   const flags = ['json', 'min', 'open', 'typing', 'hold']
@@ -338,7 +342,8 @@ test('the Linux panel warning follows how the last popup window went', { skip: p
 
 test('unzip reads stored and deflated entries and skips the rest', { timeout: 20000 }, async () => {
   const zip = join(dir, 't.zip')
-  const made = spawn('python', ['-c', `import zipfile, sys
+  const [python] = main.pythonCandidates()[0] // Ubuntu may have python3 only.
+  const made = spawn(python, ['-c', `import zipfile, sys
 with zipfile.ZipFile(sys.argv[1], 'w') as z:
     z.writestr('a/stored.dll', b'one' * 50, zipfile.ZIP_STORED)
     z.writestr('b/deflated.dll', b'two' * 500, zipfile.ZIP_DEFLATED)
