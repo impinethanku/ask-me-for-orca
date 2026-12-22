@@ -12,6 +12,8 @@ orca plugin validate .
 
 On Linux, run them as `orca-ide plugin types .`, `orca-ide plugin test .` and `orca-ide plugin validate .`: `orca` there is the GNOME screen reader.
 
+Pull requests run the tests in `test/` on Windows and Ubuntu without Orca, using `scripts/orca_testing.mjs` in place of `orca/testing`. To run them the same way, use Node 24 or newer: `node --import ./scripts/orca_testing.mjs --test "test/*.test.ts"`. If your test needs more of `orca/testing`, add it to that file and to `test/host.test.ts`.
+
 To try your copy, add the folder under Settings → Plugins → Development folders.
 
 ## Tests on each OS
