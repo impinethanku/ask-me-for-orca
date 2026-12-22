@@ -1225,13 +1225,14 @@ class GroupRoomTests(unittest.TestCase):
         return code, shown, board, out.getvalue(), err.getvalue()
 
     def test_a_spoken_question_only_points_to_the_room(self):
-        for language, room in (("en", "Answer this one in the group room"), ("ko", "이 질문은 단톡방에서 답해 주세요")):
+        for language, room, button in (("en", "Answer this one in the group room", "Open Orca"),
+                                       ("ko", "이 질문은 단톡방에서 답해 주세요", "Orca 열기")):
             with self.subTest(language=language):
                 code, shown, board, out, err = self.hook("stop", self.STOP, {"skip": True}, self.MEMBER, language)
                 self.assertEqual((code, out, err), (0, "", ""))  # The Stop hook ends with no answer.
                 self.assertTrue(shown[0]["view"])
                 self.assertEqual(shown[0]["labels"]["question"], room)
-                self.assertEqual(shown[0]["labels"]["skip"], ask_config.LABELS[language]["go"])
+                self.assertEqual(shown[0]["labels"]["skip"], button)  # The room can't be opened: only Orca comes forward.
                 self.assertEqual(board, [False])  # On the board as a question it can't answer.
                 self.assertIn('"view": true', ask_popup.ui_page(shown[0]))
 

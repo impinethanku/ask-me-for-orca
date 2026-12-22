@@ -866,7 +866,9 @@ def popup_spec(cfg, spec, who, color, away=True):
     labels = ask_config.LABELS[cfg["LANGUAGE"]]
     focus = re.sub(r"(?i)\.exe$", "", cfg["FOCUS_APP"].strip())
     if spec.get("view"):
-        labels = labels | {"skip": labels["go"], "question": labels["room" if spec.get("room") else "view"]}
+        # A group room's chat can't be opened yet (open_chat): its button only brings Orca forward, and says so.
+        room = spec.get("room")
+        labels = labels | {"skip": labels["open_orca" if room else "go"], "question": labels["room" if room else "view"]}
     return {
         "title": f"{who} · {labels['question']}", "who": who, "color": color,
         "labels": labels, "language": cfg["LANGUAGE"], "wait_sec": cfg["WAIT_SEC"],
