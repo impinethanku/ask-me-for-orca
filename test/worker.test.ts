@@ -2120,6 +2120,31 @@ for (const code of ['EBUSY', 'EPERM']) {
   }))
 }
 
+// STOOD_IN and PENDING written again hold settings the person wrote (folder paths, say): readable by their owner only,
+// as ask-popup.local.json is, whatever the umask.
+const posix = { skip: process.platform === 'win32' && 'no modes on Windows', timeout: 60000 }
+const modeOf = async (path: string) => ((await fsp.stat(path)).mode & 0o777).toString(8)
+const umask = (mask: number) => {
+  const was = process.umask(mask)
+  undo.push(() => process.umask(was))
+}
+test('STOOD_IN is readable by its owner only', posix, () => {
+  umask(0o022)
+  return standInLeft(async () => assert.equal(await modeOf(stoodIn), '600'))
+})
+test('a PENDING written again is readable by its owner only', posix, async () => {
+  umask(0o022)
+  let worker: any
+  await handing(handedOver, (orca) => ({ settings: { ...orca.settings,
+    set: async (key: string, value: unknown) => { await orca.settings.set(key, value); void worker.deactivate() }
+  } }), async (mounted) => {
+    worker = mounted
+    await worker.request('state').catch(() => {}) // Refused as turned off, once the start has ended.
+    assert.equal('language' in JSON.parse(await readFile(pending, 'utf8')).values, false) // Written again by the worker.
+    assert.equal(await modeOf(pending), '600')
+  })
+})
+
 // APP is shared by every Orca profile: PENDING says which one it is for, from init's own write on, and another
 // profile's worker neither gives it to its Orca nor removes it.
 test('settings init took say which Orca profile they are for', { timeout: 60000 }, async () => {

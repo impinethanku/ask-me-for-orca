@@ -482,11 +482,15 @@ async function readHistory() {
   return found.filter(Boolean)
 }
 
-/** Writes a file under a temporary name first, so that a process ended while writing never leaves part of it. */
+/**
+ * Writes a file under a temporary name first, so that a process ended while writing never leaves part of it. Readable
+ * by its owner only from the moment it is made, as ask-popup.local.json is: it holds settings the person wrote (folder
+ * paths, say). Windows does not use the mode.
+ */
 async function writeWhole(path, text) {
   const part = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part` // Removed by clearParts if left.
   try {
-    await writeFile(part, text)
+    await writeFile(part, text, { mode: 0o600 })
     await rename(part, path)
   } finally {
     await rm(part, { force: true }).catch(() => {})
