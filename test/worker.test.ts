@@ -1322,6 +1322,19 @@ test('a handed-over setting Orca took is not given again at the next start', { t
   })
 })
 
+// A PENDING the system refuses to read (a folder in its place here, EACCES or EBUSY elsewhere) is not taken for
+// no PENDING: it is named in the log, the local file stands for it, and it is kept, as whose it is is not known.
+test('a PENDING that cannot be read is named in the log and kept, and the start goes on with the settings init took', { timeout: 60000 }, async () => {
+  await mkdir(pending, { recursive: true })
+  await handing(null, () => ({}), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.equal(logs.filter((line) => line.includes(pending)).length, 1, logs.join('\n'))
+    assert.deepEqual([given(host).language, given(host).skipApps], ['ko', 'Code.exe'])
+    assert.equal(JSON.parse(await readFile(local, 'utf8')).LANGUAGE, 'ko')
+    assert.equal(await exists(pending), true)
+  })
+})
+
 // Turned off when Orca's settings are read (applySettings) or when a bridge action starts: then none of the
 // actions in `never` runs, and no watcher or timer is started. A popup entry whose process is gone makes
 // refresh run the bridge's prune.

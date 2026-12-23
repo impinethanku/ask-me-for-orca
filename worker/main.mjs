@@ -449,20 +449,30 @@ export default async function activate(orca) {
     await publish()
   }
 
-  // PENDING as an earlier start left it, or null. One that can't be read (empty, or cut off by a start that
-  // ended while an older version wrote it) does not stop the start: it is logged by name, and the local file
-  // stands for it, as it still holds what init took until applySettings runs. Orca's values then were not
-  // noted, so only those still at their default are given.
+  // PENDING as an earlier start left it, or null when there is none. One that can't be read (empty, cut off by a
+  // start that ended while an older version wrote it, or refused by the system) does not stop the start: it is
+  // logged by name, and the local file stands for it, as it still holds what init took until applySettings runs.
+  // Orca's values then were not noted, so only those still at their default are given. A file the system refused
+  // is kept (`kept`): what it holds, and for which Orca profile, is not known, so removing it could lose values
+  // not yet given; the next start that can read it gives them.
   async function readPending() {
-    const text = await readFile(PENDING, 'utf8').catch(() => null)
-    if (text === null) return null
+    let text
+    try {
+      text = await readFile(PENDING, 'utf8')
+    } catch (error) {
+      if (error.code === 'ENOENT') return null
+      return standIn(error, true)
+    }
     try {
       return JSON.parse(text)
     } catch (error) {
-      orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place`)
-      const { values } = await bridge('form')
-      return values ? { values, from: 'ask-popup.local.json', standIn: true } : null
+      return standIn(error, false)
     }
+  }
+  async function standIn(error, kept) {
+    orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place`)
+    const { values } = await bridge('form')
+    return values ? { values, from: 'ask-popup.local.json', standIn: true, kept } : null
   }
 
   async function showPanel() {
@@ -562,7 +572,7 @@ export default async function activate(orca) {
         }
         if (off()) return
       }
-      await rm(PENDING, { force: true })
+      if (!pending.kept) await rm(PENDING, { force: true })
       orca.log(`settings taken from ${pending.from}`)
     }
     await applySettings()
