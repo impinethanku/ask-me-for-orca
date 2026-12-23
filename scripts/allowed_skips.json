@@ -132,6 +132,11 @@
   "windows": "The GTK popup is the Linux window",
   "mac": "The GTK popup is the Linux window"
  },
+ "test_popup_mac.MacPopupTests.test_a_fold_file_that_cannot_be_written_still_folds": {
+  "windows": "macOS window",
+  "linux": "macOS window",
+  "mac-ci": "GitHub runner has no visible desktop for the macOS window"
+ },
  "test_popup_mac.MacPopupTests.test_a_large_image_arrives_whole": {
   "windows": "macOS window",
   "linux": "macOS window",
@@ -142,7 +147,17 @@
   "linux": "macOS window",
   "mac-ci": "GitHub runner has no visible desktop for the macOS window"
  },
+ "test_popup_mac.MacPopupTests.test_a_window_shows_once_it_has_its_place": {
+  "windows": "macOS window",
+  "linux": "macOS window",
+  "mac-ci": "GitHub runner has no visible desktop for the macOS window"
+ },
  "test_popup_mac.MacPopupTests.test_fold_and_unfold": {
+  "windows": "macOS window",
+  "linux": "macOS window",
+  "mac-ci": "GitHub runner has no visible desktop for the macOS window"
+ },
+ "test_popup_mac.MacPopupTests.test_no_window_shows_before_it_has_its_place": {
   "windows": "macOS window",
   "linux": "macOS window",
   "mac-ci": "GitHub runner has no visible desktop for the macOS window"

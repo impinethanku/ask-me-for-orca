@@ -144,6 +144,7 @@ function run([specPath, outPath]) {
   const PLACE = test ? test.place : spec.place, ATTACH = spec.attach_dir || join(TEMP, 'claude_ask_attachments')
   const GAP = 8, EDGE = 16, WIDTH = 600, ICON = 52
   let result = null, why = '', done = false, failed = false, shown = false, folded = false, moved = null, spot = null, openHeight = 360
+  let keyLater = false // The keyboard was asked for while the window was still clear.
   let draft = { has: false }, draftImages = [], restored = null
   const finish = (reason, value) => { if (done) return; done = true; why = reason; if (value) result = value }
 
@@ -169,6 +170,9 @@ function run([specPath, outPath]) {
   panel.collectionBehavior = 1 | 256 // On every desktop, full-screen apps included.
   const web = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, WIDTH, openHeight), $.WKWebViewConfiguration.alloc.init)
   panel.setContentView(web)
+  // macOS pulls a titled window placed off every screen back onto one, so it stays clear, and lets clicks through, until put() places it.
+  panel.alphaValue = 0
+  panel.ignoresMouseEvents = true
 
   // The page talks to the window as it does on Windows. Its messages wait in a list; the title says how many there were.
   const bridge = `<script>(function(){var q=[],n=0,on=[];window.chrome={webview:{postMessage:function(m){q.push(m);document.title="m"+(++n)},addEventListener:function(t,f){on.push(f)}}};
@@ -194,6 +198,9 @@ document.addEventListener("keydown",function(e){if(e.key==="Enter"&&e.metaKey&&!
     const x = a.right - (slot.Column + 1) * (width + EDGE), y = a.full - slot.Top - height
     panel.setFrameDisplay(offscreen ? $.NSMakeRect(-20000, -20000, width, height) : $.NSMakeRect(x, y, width, height), true)
     spot = panel.frame.origin
+    if (!offscreen) { panel.alphaValue = 1; panel.ignoresMouseEvents = false }
+    // Once, now that it can be seen. An icon takes no typing: the next unfold asks for the keyboard again.
+    if (keyLater) { keyLater = false; if (!folded) panel.makeKeyAndOrderFront($()) }
   }
   const draggedAway = () => spot && (Math.abs(panel.frame.origin.x - spot.x) > 1 || Math.abs(panel.frame.origin.y - spot.y) > 1)
 
@@ -206,8 +213,9 @@ document.addEventListener("keydown",function(e){if(e.key==="Enter"&&e.metaKey&&!
       moved = draggedAway() ? panel.frame : null // Dragged by hand: it unfolds back there.
       const want = { ...common, height: ICON, fold: true }
       const slot = PLACE ? reserve(PLACE, want) || reserve(PLACE, { ...want, force: true }) : { Top: a.bottom - ICON, Column: 0 }
-      write(spec.fold, String(Math.max(0, Math.floor((a.bottom - slot.Top - ICON) / (ICON + GAP)))))
-      put(ICON, ICON, slot, a)
+      put(ICON, ICON, slot, a) // First, so that a fold file that can't be written doesn't leave it clear.
+      // A fold file that can't be written must not leave a small window that still shows the open page.
+      try { write(spec.fold, String(Math.max(0, Math.floor((a.bottom - slot.Top - ICON) / (ICON + GAP))))) } catch (e) { log(`fold file: ${e}`) }
     } else {
       remove(spec.fold)
       const want = { ...common, height: openHeight }
@@ -246,7 +254,11 @@ document.addEventListener("keydown",function(e){if(e.key==="Enter"&&e.metaKey&&!
     shown = true
   }
 
-  const takeKeyboard = () => { if (!offscreen) panel.makeKeyAndOrderFront($()); panel.makeFirstResponder(web) }
+  // Not while it is still clear: keys would go to a window you can't see. put() gives it the keyboard once it shows.
+  const takeKeyboard = () => {
+    if (!offscreen) { if (+panel.alphaValue > 0) panel.makeKeyAndOrderFront($()); else keyLater = true }
+    panel.makeFirstResponder(web)
+  }
 
   function openTarget(target) {
     const space = $.NSWorkspace.sharedWorkspace
