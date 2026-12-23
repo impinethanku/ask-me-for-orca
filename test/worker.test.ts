@@ -58,8 +58,9 @@ const until = async (ok: () => boolean | Promise<boolean>) => {
   throw new Error('timed out')
 }
 const exists = (p: string) => access(p).then(() => true, () => false)
-// The process id of a program that has ended: one this test ran, not a number that may be a running program's.
-const endedPid = childProcess.spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid!
+// A process id no program has: far above any a system gives out. The id of a program that just ended will not do:
+// Windows can give it to another program at once.
+const endedPid = 0x7ffffffc
 // The worker, given an `orca` whose settings are the host's with `swap`'s methods in their place: orca/testing's
 // host has no host.settings to swap (only scripts/orca_testing.mjs has) and freezes the `orca` it passes.
 // `seen` gets that `orca`, so a test can read and change Orca's settings the way the worker does.
