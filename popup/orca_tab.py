@@ -206,6 +206,7 @@ class Watch:
             self.left = self.left or bool(shown) and not self.open  # Another chat is open in Orca.
             if self.open and not was_open:
                 self.away = None  # The chat has just been opened: ask for the front window often again.
+                self.ask_due = 0.0
         if not self.open:
             self.since = None
             if FRONT_FIRST or self.left:
