@@ -42,21 +42,6 @@
     ],
     "settings": [
       {
-        "key": "skipWordsOn",
-        "title": "Skip questions by keyword",
-        "description": "A question that contains one of the words below stays in the app without a popup.",
-        "type": "boolean",
-        "default": false
-      },
-      {
-        "key": "skipWords",
-        "title": "Skip questions by keyword",
-        "description": "One per line. Used when \"Skip questions by keyword\" is on.",
-        "type": "string",
-        "multiline": true,
-        "default": ""
-      },
-      {
         "key": "language",
         "title": "Language",
         "description": "Language of the popup and the side panel.",
@@ -70,6 +55,21 @@
           "한국어"
         ],
         "default": "en"
+      },
+      {
+        "key": "skipWordsOn",
+        "title": "Skip questions by keyword",
+        "description": "A question that contains one of the words below stays in the app without a popup.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "skipWords",
+        "title": "Skip questions by keyword",
+        "description": "One per line. Used when \"Skip questions by keyword\" is on.",
+        "type": "string",
+        "multiline": true,
+        "default": ""
       },
       {
         "key": "paused",
