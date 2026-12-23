@@ -24,6 +24,8 @@ const LIVE = join(APP, 'live')
 const HISTORY = join(APP, 'history')
 // The settings bridge init took from an older copy, until Orca has them all (see activate).
 const PENDING = join(APP, 'orca-settings.pending.json')
+// Says that the local file has already stood in for a PENDING that could not be read (see readPending).
+const STOOD_IN = join(APP, 'orca-settings.pending.stood-in')
 const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
 const POLL_MS = 2000
 const BEAT_MS = 5000 // How often the hooks hear that the plugin is on (see lifecycle.py).
@@ -504,8 +506,9 @@ export default async function activate(orca) {
     try {
       text = await readFile(PENDING, 'utf8')
     } catch (error) {
-      if (error.code === 'ENOENT') return null
-      return standIn(error, true)
+      if (error.code !== 'ENOENT') return standIn(error, true)
+      await rm(STOOD_IN, { force: true }).catch(() => {}) // Left by a start that ended before it could remove it.
+      return null
     }
     let found
     try {
@@ -513,6 +516,7 @@ export default async function activate(orca) {
     } catch (error) {
       return standIn(error, false)
     }
+    await rm(STOOD_IN, { force: true }).catch(() => {}) // Read now: what it holds is given as it is.
     // APP is shared by every Orca profile: one written for another profile is left, neither given nor removed, for
     // that profile's next start. `profile` is null for Orca's default profile; a PENDING with no `profile` at all was
     // written by a version before it, which did not say, and is taken by whichever profile starts.
@@ -522,10 +526,22 @@ export default async function activate(orca) {
     }
     return found
   }
+  // The local file stands in only once (STOOD_IN): after that start applySettings has saved Orca's values in it, so
+  // giving it again could only overwrite a value put back to its default in Orca's settings since. Noted before
+  // anything is given; not noted, nothing is given, as the person's values come first. What the PENDING holds is
+  // still given once a start can read it. `values` is empty when nothing is given, so that one cut off is removed.
   async function standIn(error, kept) {
-    orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place`)
+    const unread = { values: {}, from: 'ask-popup.local.json', standIn: true, kept }
+    if (await access(STOOD_IN).then(() => true, () => false)) {
+      orca.log(`settings: ${PENDING} could not be read (${error.message}); ask-popup.local.json stood in for it once already, so nothing is given`)
+      return unread
+    }
+    orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place, once`)
     const { values } = await bridge('form')
-    return values ? { values, from: 'ask-popup.local.json', standIn: true, kept } : null
+    if (!values) return null
+    const noted = await writeFile(STOOD_IN, '').then(() => true, (failed) =>
+      void orca.log(`settings: ${STOOD_IN} could not be written (${failed.message}), so nothing is given in place of ${PENDING}`))
+    return noted ? { ...unread, values } : unread
   }
 
   async function showPanel() {
@@ -586,6 +602,7 @@ export default async function activate(orca) {
     const started = await bridge('init')
     if (started.error) throw new Error(`settings: ${started.error}`)
     if (off()) return
+    if (started.values) await rm(STOOD_IN, { force: true }).catch(() => {}) // A new PENDING: nothing stood in for it.
     const pending = started.values ? { values: started.values, from: started.from, profile: started.profile ?? null } : await readPending()
     if (pending?.values) {
       const now = await orca.settings.get()
@@ -598,6 +615,7 @@ export default async function activate(orca) {
       const before = pending.before ?? await defaults()
       if (off()) return
       const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
+      const took = []
       for (const [key, value] of Object.entries(pending.values)) {
         // Read again for each value: one changed in Orca's settings while the one before it was given is not overwritten.
         const current = await orca.settings.get()
@@ -613,6 +631,7 @@ export default async function activate(orca) {
           if (off()) return
           orca.log(`settings: ${key} from ${pending.from} was not taken: ${error.message}`)
         }
+        if (taken) took.push(key)
         if (taken && !pending.standIn) {
           // Orca has it: out of PENDING, so that a start after this one ended does not give it again, even once it is
           // back at what Orca had before. Ended between the two, or not written, the next start compares it again.
@@ -622,8 +641,11 @@ export default async function activate(orca) {
         }
         if (off()) return
       }
-      if (!pending.kept) await rm(PENDING, { force: true })
-      orca.log(`settings taken from ${pending.from}`)
+      if (!pending.kept) {
+        await rm(PENDING, { force: true })
+        await rm(STOOD_IN, { force: true }).catch(() => {})
+      }
+      if (took.length) orca.log(`settings taken from ${pending.from}: ${took.join(', ')}`)
     }
     await applySettings()
     if (off()) return

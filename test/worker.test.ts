@@ -419,6 +419,7 @@ test('a permission error outside Windows is named at once', { skip: process.plat
 // the log; the watcher and the timers would stay active.
 const local = join(app, 'ask-popup.local.json')
 const pending = join(app, 'orca-settings.pending.json') // The settings init took, until Orca has them all.
+const stoodIn = join(app, 'orca-settings.pending.stood-in') // The local file stood in for a PENDING that could not be read.
 // Orca's settings.get fills in these for the values never saved (pluginSettingDefaults in Orca); neither
 // orca/testing's mockHost nor scripts/orca_testing.mjs does, so a test that needs it gives them as saved.
 const { contributes } = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
@@ -756,17 +757,22 @@ test('a file that fails for another reason while files are put in place leaves t
   }
 })
 
-// The worker's own writeFile and rename (node:fs/promises, not appFiles) fail with EPERM where `refused` says so, as
-// on Windows while another process holds the file: the same in the code before and after start marks.
-const refuseFs = (refused: (call: 'writeFile' | 'rename', to: string) => boolean | Promise<boolean>) => {
-  const real = { writeFile: fsp.writeFile, rename: fsp.rename }
-  const swap = (call: 'writeFile' | 'rename', file: string, rest: any[]) => async () => {
-    if (typeof file === 'string' && await refused(call, file)) throw Object.assign(new Error(`EPERM: made up for the test, ${call} '${file}'`), { code: 'EPERM' })
+// The worker's own writeFile, rename, readFile and rm (node:fs/promises, not appFiles) fail where `refused` says so, with
+// the code it gives or EPERM for true, as on Windows while another process holds the file: the same in the code before
+// and after start marks.
+type FsCall = 'writeFile' | 'rename' | 'readFile' | 'rm'
+const refuseFs = (refused: (call: FsCall, to: string) => boolean | string | Promise<boolean | string>) => {
+  const real = { writeFile: fsp.writeFile, rename: fsp.rename, readFile: fsp.readFile, rm: fsp.rm }
+  const swap = (call: FsCall, file: string, rest: any[]) => async () => {
+    const code = typeof file === 'string' && await refused(call, file)
+    if (code) throw Object.assign(new Error(`${code === true ? 'EPERM' : code}: made up for the test, ${call} '${file}'`), { code: code === true ? 'EPERM' : code })
     return (real[call] as any)(...rest)
   }
   Object.assign(fsp, {
     writeFile: (file: any, ...rest: any[]) => swap('writeFile', file, [file, ...rest])(),
-    rename: (from: any, to: any) => swap('rename', to, [from, to])()
+    rename: (from: any, to: any) => swap('rename', to, [from, to])(),
+    readFile: (file: any, ...rest: any[]) => swap('readFile', file, [file, ...rest])(),
+    rm: (file: any, ...rest: any[]) => swap('rm', file, [file, ...rest])()
   })
   syncBuiltinESMExports()
   const restore = () => {
@@ -1278,6 +1284,7 @@ async function starts(steps: (start: () => Promise<{ host: any, logs: string[], 
     bridge.restore()
     await over()
     await rm(pending, { recursive: true, force: true })
+    await rm(stoodIn, { force: true })
     if (saved) await writeFile(local, saved)
     else await rm(local, { force: true })
   }
@@ -1411,7 +1418,7 @@ test('a handed-over setting that failed because the plugin was turned off is giv
 // Settings handed over from PENDING (`values` with `before`, as a start left them) to a worker made from `module`,
 // with the local file there, so that init takes nothing. `test` gets the worker, its host and its log.
 const handedOver = { values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: defaults }
-async function handing(file: object | null, wrap: (given: any) => object, test: (worker: any, host: any, logs: string[]) => Promise<void>, settings: object = defaults) {
+async function handing(file: object | null, wrap: (given: any) => object, test: (worker: any, host: any, logs: string[]) => Promise<void>, settings: object = defaults, keepStoodIn = false) {
   const saved = await readFile(local).catch(() => null)
   await mkdir(app, { recursive: true })
   await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
@@ -1429,6 +1436,7 @@ async function handing(file: object | null, wrap: (given: any) => object, test: 
     bridge.restore()
     while (running.length) await Promise.all(running.splice(0))
     await rm(pending, { recursive: true, force: true })
+    if (!keepStoodIn) await rm(stoodIn, { force: true })
     if (saved) await writeFile(local, saved)
     else await rm(local, { force: true })
   }
@@ -1495,6 +1503,45 @@ test('a PENDING that cannot be read is named in the log and kept, and the start 
     assert.equal(JSON.parse(await readFile(local, 'utf8')).LANGUAGE, 'ko')
     assert.equal(await exists(pending), true)
   })
+})
+
+// The system refuses to read PENDING (EACCES here; EBUSY on Windows while another process holds it), start after start.
+// The local file stands in for it once; after that start the local file has Orca's values, so giving it again could only
+// overwrite one the person put back to its default in Orca's settings meanwhile. What the PENDING holds still reaches Orca
+// once it can be read.
+test('a PENDING that cannot be read has the local file stand in for it once, not at every start', { timeout: 60000 }, async () => {
+  const left = { values: { focusApp: 'Terminal' }, from: 'old', before: defaults, profile: process.env.ORCA_USER_DATA_PATH }
+  const unread = async () => {
+    await mkdir(app, { recursive: true })
+    await writeFile(pending, JSON.stringify(left))
+  }
+  undo.push(() => rm(stoodIn, { force: true }))
+  const restore = refuseFs((call, to) => call === 'readFile' && to === pending && 'EACCES')
+  await unread()
+  await handing(null, () => ({}), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual([given(host).language, given(host).skipApps], ['ko', 'Code.exe'])
+    assert.equal(logs.filter((line) => line.includes(pending)).length, 1, logs.join('\n'))
+    assert.equal(logs.filter((line) => line.startsWith('settings taken')).length, 1, logs.join('\n'))
+    assert.equal(await exists(pending), true)
+  }, defaults, true)
+  // Turned off, the language is put back to its default in Orca's settings; the local file still says ko.
+  await unread()
+  await handing(null, () => ({}), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set'), [])
+    assert.equal(logs.filter((line) => line.includes(pending)).length, 1, logs.join('\n'))
+    assert.deepEqual(logs.filter((line) => line.startsWith('settings taken')), []) // Nothing was.
+    assert.equal(JSON.parse(await readFile(local, 'utf8')).LANGUAGE, defaults.language)
+    assert.equal(await exists(pending), true)
+  }, { ...defaults, skipApps: 'Code.exe' }, true)
+  restore()
+  await handing(left, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(given(host), left.values)
+    assert.equal(await exists(pending), false)
+    assert.equal(await exists(stoodIn), false)
+  }, { ...defaults, skipApps: 'Code.exe' })
 })
 
 // APP is shared by every Orca profile: PENDING says which one it is for, from init's own write on, and another
