@@ -1205,13 +1205,13 @@ class GroupRoomTests(unittest.TestCase):
     PRE = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
            "tool_input": {"questions": [{"question": "Keep the old file?", "options": [{"label": "Yes"}, {"label": "No"}]}]}}
 
-    def hook(self, mode, data, window, chat, language="en"):
+    def hook(self, mode, data, window, chat, language="en", focus=None):
         shown, board = [], []
 
         def run_ui(spec, session=None, live_id=None):
             shown.append(spec)
             return window
-        config = ask_config.default_values() | {"LANGUAGE": language}
+        config = ask_config.default_values() | {"LANGUAGE": language} | ({} if focus is None else {"FOCUS_APP": focus})
         given = {"session_id": "room-" + uuid4().hex, "cwd": "", **data}
         out, err = io.StringIO(), io.StringIO()
         with patch.object(ask_popup, "run_ui", run_ui), patch.object(ask_popup, "front_exe", lambda: ""), \
@@ -1235,6 +1235,14 @@ class GroupRoomTests(unittest.TestCase):
                 self.assertEqual(shown[0]["labels"]["skip"], button)  # The room can't be opened: only Orca comes forward.
                 self.assertEqual(board, [False])  # On the board as a question it can't answer.
                 self.assertIn('"view": true', ask_popup.ui_page(shown[0]))
+
+    def test_open_orca_brings_orca_forward_whatever_the_app_to_bring_forward(self):
+        for focus in ("Code", "", "Orca"):
+            with self.subTest(focus=focus):
+                _, shown, _, _, _ = self.hook("stop", self.STOP, {"skip": True}, self.MEMBER, focus=focus)
+                self.assertEqual(shown[0]["focus_app"], "Orca")  # Each window raises it by Orca's own name.
+        _, shown, _, _, _ = self.hook("stop", self.STOP, {"answer": "Keep it"}, "chat-a", focus="Code")
+        self.assertEqual(shown[0]["focus_app"], "Code")  # Other questions go by the setting as before.
 
     def test_a_choice_question_from_the_room_is_still_answered_in_the_popup(self):
         code, shown, board, out, _ = self.hook("pre", self.PRE, {"answers": {"Keep the old file?": "Yes"}}, self.MEMBER)

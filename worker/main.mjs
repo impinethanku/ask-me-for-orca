@@ -306,11 +306,14 @@ export default async function activate(orca) {
   }
 
   // The panel shows what was saved and is in effect, never just what was asked for.
-  async function applySettings() {
+  async function applySettings({ tidy = false } = {}) {
     try {
       const result = await bridge('apply', await orca.settings.get())
-      // Orca dropped from an older app list (ask_config.without_orca) is dropped from Orca's own setting too, once.
-      if (result.orcaDropped && !result.error && !Object.keys(result.errors ?? {}).length) await orca.settings.set('skipApps', result.values.skipApps)
+      // Orca dropped from an older app list (ask_config.without_orca) is dropped from Orca's own setting too, once,
+      // when the worker starts (tidy). A change in Orca's settings page is never written back: the person may still
+      // be typing there, such as "OrcaSlicer", and a write would undo what they typed. The list in use goes without
+      // Orca either way.
+      if (tidy && result.orcaDropped && !result.error && !Object.keys(result.errors ?? {}).length) await orca.settings.set('skipApps', result.values.skipApps)
       if (result.language) state.language = result.language === 'ko' ? 'ko' : 'en'
       if (typeof result.paused === 'boolean') state.paused = result.paused
       state.settingErrors = [...Object.values(result.errors ?? {}), ...(result.error ? [result.error] : [])]
@@ -368,7 +371,7 @@ export default async function activate(orca) {
       for (const [key, value] of Object.entries(started.values)) await orca.settings.set(key, value)
       orca.log(`settings taken from ${started.from}`)
     }
-    await applySettings()
+    await applySettings({ tidy: true })
     await refreshHooks()
     await refresh()
     const watcher = watch(LIVE, () => void refresh())

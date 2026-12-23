@@ -280,12 +280,47 @@ class WatchTests(unittest.TestCase):
             self.assertFalse(watch.back(step / 10))
         self.assertLessEqual(self.asked, 3 / orca_tab.BEHIND_SEC + 1)
 
-    def test_front_window_is_asked_only_while_the_chat_is_open(self):
+    def test_front_window_is_not_asked_while_another_chat_is_open(self):
         self.open = False
         watch = orca_tab.Watch("chat-a", self.in_front)
         for step in range(30):
             self.assertFalse(watch.back(step / 10))
         self.assertEqual(self.asked, 0)
+
+    def test_a_long_stay_on_a_tab_that_is_not_a_chat_still_sees_another_chat(self):
+        """macOS and Linux: Orca in front on a terminal tab until the front window is asked only every BEHIND_MAX_SEC,
+        then a few seconds on another chat, then the chat that asked. Only the asks are spaced out, not the reads."""
+        self.open, self.front = None, True  # A tab that is not a chat.
+        watch = orca_tab.Watch("chat-a", self.in_front)
+        step, asked = 0, 0
+        while step < 200 * 10 or self.asked == asked:  # Leave just after an ask: the longest wait for the next.
+            asked = self.asked
+            self.assertFalse(watch.back(step / 10))
+            step += 1
+        self.assertLessEqual(self.asked, 50)  # About 45 asks in 200 seconds: a tenth of the time, up to 10 s.
+        self.open = False  # Another chat, for 3 seconds.
+        for _ in range(30):
+            self.assertFalse(watch.back(step / 10))
+            step += 1
+        self.open, back = True, step / 10  # Then the chat that asked.
+        closed = next((n / 10 for n in range(step, step + 300) if watch.back(n / 10)), None)
+        self.assertIsNotNone(closed)
+        self.assertLessEqual(closed - back, orca_tab.DWELL_SEC + orca_tab.READ_GAP_SEC + orca_tab.CHECK_SEC + 0.1)
+
+    def test_opening_the_chat_after_a_long_stay_elsewhere_asks_often_again(self):
+        """After a long stay on a tab that is not a chat, the chat that asked is opened and the user goes straight
+        to another app and back: the gap that grew on that tab is not carried over."""
+        self.open, self.front = None, True
+        watch = orca_tab.Watch("chat-a", self.in_front)
+        for step in range(200 * 10):
+            self.assertFalse(watch.back(step / 10))
+        self.open, self.front = True, False  # Opens the chat, and at once another app.
+        for step in range(2000, 2030):
+            self.assertFalse(watch.back(step / 10))
+        self.front = True  # Back in Orca, on the chat that asked.
+        closed = next((step / 10 for step in range(2030, 2330) if watch.back(step / 10)), None)
+        self.assertIsNotNone(closed)
+        self.assertLessEqual(closed - 203.0, orca_tab.BEHIND_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC + 0.1)
 
     def assert_closes_on_coming_back(self, windows):
         """The chat is already open in Orca and the user is in another app; coming back changes nothing in the record."""

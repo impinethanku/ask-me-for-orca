@@ -172,6 +172,7 @@ class Watch:
         self.due = 0.0
         self.since = None
         self.away = None  # Since when the front window has been asked less often (macOS and Linux).
+        self.ask_due = 0.0  # macOS and Linux, chat not open: when the front window may be asked next.
         self.front = False  # Orca was in front at the last ask (Windows).
         self.left = False  # The user was seen elsewhere since the popup appeared: another app, or another chat.
         self.read, self.read_at, self.open = object(), float("-inf"), False  # Files when last read, when, result.
@@ -200,16 +201,23 @@ class Watch:
         files = stamp(self.folder)
         if came or files != self.read and now - self.read_at >= READ_GAP_SEC:
             shown = shown_chat(self.folder)
+            was_open = self.open
             self.read, self.read_at, self.open = files, now, shown == self.chat
             self.left = self.left or bool(shown) and not self.open  # Another chat is open in Orca.
+            if self.open and not was_open:
+                self.away = None  # The chat has just been opened: ask for the front window often again.
         if not self.open:
             self.since = None
             if FRONT_FIRST or self.left:
                 self.away = None
                 return False
             # macOS and Linux: going to another app changes nothing in the record, so until the user has been seen
-            # elsewhere the front window is asked here too, as rarely as while Orca is behind.
-            return self.behind(now, self.in_front())
+            # elsewhere the front window is asked here too, as rarely as while Orca is behind. Only that ask is
+            # spaced out: the record is still looked at every CHECK_SEC, so another chat passed through is seen.
+            if now >= self.ask_due:
+                self.behind(now, self.in_front())
+                self.ask_due, self.due = self.due, now + CHECK_SEC
+            return False
         if not FRONT_FIRST:
             front = self.in_front()
             if not front:

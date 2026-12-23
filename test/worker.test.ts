@@ -39,6 +39,14 @@ const until = async (ok: () => boolean | Promise<boolean>) => {
   throw new Error('timed out')
 }
 const exists = (p: string) => access(p).then(() => true, () => false)
+// Waits until the change Orca echoes back after 300 ms has been applied, Python bridge included: that apply starts
+// with a settings.get, and a request queued after it ends only when it has.
+const settled = async (worker: any, host: any) => {
+  const gets = host.callsOf('settings.get').length
+  await until(() => host.callsOf('settings.get').length > gets)
+  const { paused = false } = await host.settings.get()
+  await worker.request('pause', { paused })
+}
 
 test('a question cancelled during popup preparation never starts Python', { timeout: 15000 }, async () => {
   let waiting = true
@@ -268,12 +276,29 @@ test('Orca saved in the app list is taken out of Orca\'s own setting, once', { t
     await worker.request('state')
     const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
     await until(() => host.callsOf('settings.set').some((c: any) => JSON.stringify(c).includes('skipApps')))
-    await sleep(400) // The write echoes back after 300 ms: it must not be written again.
+    await settled(worker, host) // The write echoes back after 300 ms: it must not be written again.
     const written = host.callsOf('settings.set').map((c: any) => JSON.stringify(c)).filter((c: string) => c.includes('skipApps'))
     assert.equal(written.length, 1, written.join())
     assert.ok(written[0].includes(JSON.stringify(code)) && !/orca/i.test(written[0]), written[0])
     const { values }: any = await worker.request('form')
     assert.deepEqual([values.skipApps, values.orcaOtherChats], [code, false]) // The switch keeps what was saved.
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('a list being typed in Orca\'s settings page is not written over', { timeout: 60000 }, async () => {
+  const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: code } })
+  const worker = await mountWorker(main, { host })
+  try {
+    await worker.request('state')
+    await host.settings.set('skipApps', `${code}\nOrca`) // On the way to "OrcaSlicer", with a pause after "Orca".
+    await settled(worker, host)
+    const written = host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps')
+    assert.deepEqual(written.map((c: any) => c.value), [`${code}\nOrca`], JSON.stringify(written)) // Only the typing.
+    const { values }: any = await worker.request('form')
+    assert.equal(values.skipApps, code) // The list in use still goes without Orca.
   } finally {
     await worker.deactivate()
   }
