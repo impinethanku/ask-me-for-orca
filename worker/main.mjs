@@ -5,12 +5,14 @@
  * other agents' questions (see asks.mjs).
  */
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { watch } from 'node:fs'
 import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { inflateRawSync } from 'node:zlib'
 import { asker, chatQuestions } from './asks.mjs'
 import { problemAfter, startProblem, watchesScreen } from './screen.mjs'
@@ -20,10 +22,27 @@ const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', 'popup')
 const APP = join(process.env.ASK_POPUP_HOME || join(homedir(), '.ask-popup-orca'), 'app')
 const LIVE = join(APP, 'live')
 const HISTORY = join(APP, 'history')
+// The settings bridge init took from an older copy, until Orca has them all (see activate).
+const PENDING = join(APP, 'orca-settings.pending.json')
+// What the local file gives in place of a PENDING that could not be read, until Orca has it all; once it is empty, says
+// that the local file has already stood in for that PENDING (see standIn).
+const STOOD_IN = join(APP, 'orca-settings.pending.stood-in')
+const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
 const POLL_MS = 2000
 const BEAT_MS = 5000 // How often the hooks hear that the plugin is on (see lifecycle.py).
 const ASK_MS = 1000 // How often Orca's record of the chats is asked for waiting questions (well under 1 ms each).
 const FRESH_MS = 20 * 1000 // An open popup's hook touches its list entry every 5 seconds.
+// A file in APP that another process is reading (an antivirus or indexer, a hook starting) can't be
+// replaced on Windows for a moment. The copy is tried again for about 5 seconds before the start fails.
+const COPY_TRIES = 20
+const COPY_WAIT_MS = 250
+// Once files have started taking their real names, a held one is tried again for this long even after the
+// plugin is turned off or the copy fails: short, as Orca may end the worker soon after turning it off. Measured
+// with performance.now, which setting the clock does not move.
+const PLACE_MS = 2000
+// How long a start that stopped for a later one waits for it to have put its files in place before it runs the popup's
+// Python in APP: about as long as that start can take to try its held files again and put the rest in place.
+const LATER_MS = COPY_TRIES * COPY_WAIT_MS + PLACE_MS
 // The Windows popup's WebView2 files, from Microsoft's own package on NuGet. They are not in the
 // plugin (the community marketplace takes no binary files), so the worker fetches them once and
 // keeps only files whose SHA-256 is the one written here.
@@ -137,15 +156,216 @@ export async function popup(mode, input, stillWaiting = () => true) {
   return run(command, [...args, 'ask_popup.py', mode], JSON.stringify(input), { cwd: APP, env: { ...process.env, ORCA_CLI_COMMAND: cli } })
 }
 
-/** Copies the popup into APP. */
-async function copyApp() {
+export const appFiles = { cp, rename } // The tests make the copy fail the way Windows does.
+
+// Each start's temporary names carry its process id and a token of its own, so a worker still cleaning up
+// after it was turned off, or another Orca using the same folder, never takes or removes this start's files.
+const partOf = (copy, name) => join(APP, `${name}.${copy.tag}.part`)
+const PART = /\.(\d+)-[0-9a-f]+\.part$/
+// `<name>.part`, from versions before the token, says no process: it is left alone while a copy may still use it.
+const OLD_PART_MS = 10 * 60 * 1000
+// Each start leaves an empty file of its own in APP, `copy.<token>.start`, and another, `copy.<token>.placing`, just
+// before its files start taking their real names: a stopped copy puts no more files in place once a later start is
+// putting its own there, in this worker or another Orca's (placeRest). A later start that fails or is turned off
+// before that leaves no `.placing`, so it stops no one, and neither does a start whose `.start` is not there then
+// (copyOnce). Marks are only ever made new, never written over: a start looking at them, or an antivirus or another
+// process holding one, can't keep a later start's mark from being left. Once its `.placing` is there, a start removes
+// its own `.start` and the marks of its own process's earlier starts, and clearParts those of processes that no longer
+// run. `copy.<token>.placed` says that a start with a `.placing` is done with its files (laterPlaced).
+const MARK = /^copy\.((\d+)-[0-9a-f]+)\.(start|placing|placed)$/
+const markOf = (copy, kind = 'start') => `copy.${copy.tag}.${kind}`
+
+/**
+ * Removes the temporary files and start marks a worker that no longer runs left in APP (ended while copying, say).
+ * Those of a running process stay, this one's too: a later start in this process removes them (leaveMark). A process
+ * id the system has given to another program since keeps its marks until that one ends.
+ */
+async function clearParts() {
+  for (const name of await readdir(APP).catch(() => [])) {
+    const mark = MARK.exec(name)
+    if (!mark && !name.endsWith('.part')) continue
+    const file = join(APP, name)
+    const pid = Number(mark ? mark[2] : PART.exec(name)?.[1])
+    const left = pid ? pid !== process.pid && !alive(pid)
+      : await stat(file).then((found) => Date.now() - found.mtimeMs > OLD_PART_MS, () => false)
+    if (left) await rm(file, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/**
+ * Copies the popup into APP, once. Every file is copied to a temporary name first, and only when all
+ * are there do they take the real names, so a failed or stopped copy leaves the old files in place and
+ * old and new are not mixed. Files already copied (copy.ready) or put in place (copy.done) are not
+ * copied again on the next try, and putting them in place goes on from the file that was held.
+ */
+async function copyOnce(copy, signal) {
   await mkdir(LIVE, { recursive: true })
   await mkdir(HISTORY, { recursive: true })
-  for (const name of await readdir(SOURCE)) {
-    // live and history are this machine's records, never part of the app.
-    if (name === '__pycache__' || name === 'wv2' || name === 'live' || name === 'history' || name.startsWith('test_')) continue
-    await cp(join(SOURCE, name), join(APP, name), { recursive: true })
+  // live and history are this machine's records, never part of the app.
+  const names = (await readdir(SOURCE)).filter((name) =>
+    !(name === '__pycache__' || name === 'wv2' || name === 'live' || name === 'history' || name.startsWith('test_')))
+  for (const name of names) {
+    if (copy.done.has(name) || copy.ready.has(name)) continue
+    try {
+      await appFiles.cp(join(SOURCE, name), partOf(copy, name), { recursive: true })
+    } catch (error) {
+      await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
+      throw error
+    }
+    copy.ready.add(name)
+    signal.throwIfAborted()
   }
+  // A start whose `.start` is not there (it could not be left, or a later start of this process that is putting its
+  // files in place removed it) leaves no `.placing`: the starts that listed the marks without its `.start` would take it
+  // for a later one and stop, while it stops for them. It still puts all its files in place unless a later start does.
+  if (await access(join(APP, markOf(copy))).then(() => true, () => false)) await leaveMark(copy, 'placing')
+  copy.placing = true
+  for (const name of names) {
+    if (copy.done.has(name)) continue
+    // A later start putting its files in place stops this one here too, also between tries (see copyApp).
+    if (await laterStart(copy)) return false
+    await appFiles.rename(partOf(copy, name), join(APP, name))
+    copy.ready.delete(name)
+    copy.done.add(name)
+  }
+  return true
+}
+
+/**
+ * Whether a copy that failed this way is tried again: a held file (EBUSY), and on Windows also a file
+ * another process opened, deleted and still holds (EPERM, EACCES). Elsewhere those are real permission errors.
+ */
+export const copyAgain = (error, platform = process.platform) =>
+  error.code === 'EBUSY' || (platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES'))
+
+/**
+ * Leaves this start's mark of that kind (see MARK). Once its `.placing` is there, every earlier start sees it, so its own
+ * `.start` and the marks of this process's earlier starts (those there when it started) go: they stop no one any more.
+ */
+async function leaveMark(copy, kind) {
+  if (!(await writeFile(join(APP, markOf(copy, kind)), '', { flag: 'wx' }).then(() => true, () => false))) return false
+  if (kind !== 'placing') return true
+  const earlier = [...(copy.before ?? [])].filter((tag) => tag.startsWith(`${process.pid}-`) && tag !== copy.tag)
+  for (const name of [markOf(copy), ...earlier.flatMap((tag) => [`copy.${tag}.start`, `copy.${tag}.placing`, `copy.${tag}.placed`])]) {
+    await rm(join(APP, name), { force: true }).catch(() => {})
+  }
+  return true
+}
+
+/**
+ * Waits, for LATER_MS at most, until every later start that is putting its files in place (laterStart) has left its
+ * `.placed`, which it leaves once it is done with them however that went (copyApp), or its process no longer runs.
+ * Turned off meanwhile, it stops at once. Not done by then (still trying a held file, or its `.placed` could not be
+ * left), the start goes on and says so: the files may then be mixed, as they were before this wait.
+ */
+async function laterPlaced(copy, signal, log) {
+  const until = performance.now() + LATER_MS
+  for (;;) {
+    const names = await readdir(APP).catch(() => null)
+    if (!names || copy.before === null) return
+    const placing = names.some((name) => {
+      const [, tag, pid, kind] = MARK.exec(name) ?? []
+      return kind === 'placing' && tag !== copy.tag && !copy.before.has(tag) && !names.includes(`copy.${tag}.placed`) &&
+        (Number(pid) === process.pid || alive(Number(pid)))
+    })
+    if (!placing) return
+    if (performance.now() >= until) return void log(`copy: a later start is still putting its files in ${APP}, so this start goes on without waiting for it`)
+    await wait(COPY_WAIT_MS, undefined, { signal })
+  }
+}
+
+/** Whether a start that began after this one is putting its files in place (see MARK). */
+const laterStart = (copy) => copy.before !== null && readdir(APP).then((names) => names.some((name) => {
+  const [, tag, , kind] = MARK.exec(name) ?? []
+  return kind === 'placing' && tag !== copy.tag && !copy.before.has(tag)
+}), () => false)
+
+/**
+ * Puts in place the files copied but not yet in place, when the copy stopped while files were taking their
+ * real names. A held file (copyAgain) is tried again until PLACE_MS has passed; then, or after any other
+ * error, that file keeps its old version and the next ones are still put in place. It stops at once when a
+ * later start is putting its own files in place (laterStart), and only then. Files left out are logged: old and
+ * new ones are mixed until the next start, or until that later start has put its own in place.
+ */
+async function placeRest(copy, log) {
+  const until = performance.now() + PLACE_MS // Not the clock: setting it does not shorten or lengthen the tries.
+  let later = false
+  for (const name of [...copy.ready]) {
+    for (;;) {
+      // A later start's copy may already be in place, and its files are newer: this one stops, and its temporary
+      // files are removed. A later start is one whose mark was not there when this one started (copyApp), so no
+      // clock is used. One that started between this look and the rename can still be overwritten. Not able to
+      // tell (APP could not be read, at the start or now), this one puts its files in place.
+      later ||= await laterStart(copy)
+      if (later) break
+      try {
+        await appFiles.rename(partOf(copy, name), join(APP, name))
+        copy.ready.delete(name)
+        copy.done.add(name)
+        break
+      } catch (error) {
+        if (!copyAgain(error) || performance.now() >= until) break
+        await wait(COPY_WAIT_MS)
+      }
+    }
+    if (later) break
+  }
+  if (copy.ready.size) {
+    log(later ? `copy: a later start is putting its files in ${APP}, so ${copy.ready.size} of this start's were left out`
+      : `copy: ${copy.ready.size} files could not be put in ${APP} (${[...copy.ready].join(', ')}), so old and new files are mixed until the next start`)
+  }
+}
+
+/**
+ * Copies the popup into APP, again while a file there is held (copyAgain). Any other error ends it at
+ * once, and so does turning the plugin off (signal). The temporary files left are removed then.
+ * Stopped while files are taking their real names, the rest are put in place first (placeRest): stopping
+ * there would leave old and new files mixed, the one thing copying in two steps is for. A file still held
+ * after PLACE_MS, or one that fails for another reason, does stay old next to new ones, and so do the files
+ * not yet in place if Orca ends the worker before then; the next start copies all of them again. A later start
+ * that is putting its own files in place (its `.placing` mark) stops this copy before its next file, between tries
+ * too, and the start goes on with that start's files once that start is done with them (its `.placed` mark, see
+ * laterPlaced), so that the popup's Python is not run while they take their names; if that start then ends before it
+ * has put them all in place, or takes longer than LATER_MS, old and new stay mixed until the next start. Files left
+ * out are logged. Done with its own files, however that went, a start that left its `.placing` leaves its `.placed`.
+ */
+async function copyApp(signal, log) {
+  const copy = { done: new Set(), ready: new Set(), placing: false, tag: `${process.pid}-${randomBytes(4).toString('hex')}`, before: null }
+  await mkdir(APP, { recursive: true })
+  // Its own mark first, then the marks already there: those are the earlier starts'. Two starts that leave their marks
+  // at the same moment may each count the other's as earlier, and then neither stops for the other, as without marks.
+  // Not left (APP not writable, say), it leaves no `.placing` either (copyOnce), so an earlier start that is still
+  // putting files in place does not see this one; this one still puts all its own files in place unless a later start
+  // does. Nothing here locks APP: a later start that begins and puts a file in place between an earlier one's look
+  // (laterStart) and its rename can still get one old file over a new one; the next start copies them all again.
+  await leaveMark(copy, 'start')
+  copy.before = await readdir(APP).then((names) => new Set(names.map((name) => MARK.exec(name)?.[1]).filter(Boolean)), () => null)
+  await clearParts()
+  try {
+    for (let tries = 1; ; tries++) {
+      signal.throwIfAborted()
+      try {
+        if (await copyOnce(copy, signal)) return
+        break
+      } catch (error) {
+        if (!copyAgain(error) || tries >= COPY_TRIES) throw error
+      }
+      await wait(COPY_WAIT_MS, undefined, { signal })
+    }
+  } catch (error) {
+    if (copy.placing) await placeRest(copy, log)
+    for (const name of copy.ready) await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
+    throw error
+  } finally {
+    // Done with its files, however that went: an earlier start that stopped for this one may run the popup now.
+    if (copy.placing) await leaveMark(copy, 'placed')
+  }
+  // Stopped for a later start that is putting its files in place: they are newer and they are all its own, so this
+  // start leaves out the rest of its own and goes on with those once that start has put them there (laterPlaced), as
+  // it would after that start had copied.
+  log(`copy: a later start is putting its files in ${APP}, so ${copy.ready.size} of this start's were left out`)
+  for (const name of copy.ready) await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
+  await laterPlaced(copy, signal, log)
 }
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex')
@@ -262,6 +482,42 @@ async function readHistory() {
   return found.filter(Boolean)
 }
 
+/**
+ * Writes a file under a temporary name first, so that a process ended while writing never leaves part of it. Readable
+ * by its owner only from the moment it is made, as ask-popup.local.json is: it holds settings the person wrote (folder
+ * paths, say). Windows does not use the mode.
+ */
+async function writeWhole(path, text) {
+  const part = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.part` // Removed by clearParts if left.
+  try {
+    await writeFile(part, text, { mode: 0o600 })
+    await rename(part, path)
+  } finally {
+    await rm(part, { force: true }).catch(() => {})
+  }
+}
+
+/** Each setting's default in orca-plugin.json: what Orca's settings.get gives for a value never saved. */
+async function defaults() {
+  const { contributes } = JSON.parse(await readFile(MANIFEST, 'utf8'))
+  return Object.fromEntries(contributes.settings.filter((s) => s.default !== undefined).map((s) => [s.key, s.default]))
+}
+
+/**
+ * An Orca profile (ORCA_USER_DATA_PATH, or '' for the default profile, which has none) in a form that compares: a
+ * trailing separator names the same folder, and Windows and macOS take a path in any case.
+ */
+const profileKey = (path) => {
+  if (!path) return ''
+  const key = resolve(path)
+  return process.platform === 'win32' || process.platform === 'darwin' ? key.toLowerCase() : key
+}
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+/** Whether a PENDING read as JSON has the shape it is written in: `values` an object, and `profile`, if there, a path or null. */
+const wellShaped = (found) => isObject(found) && isObject(found.values) &&
+  (!('profile' in found) || found.profile === null || typeof found.profile === 'string')
+
 const stops = []
 
 export default async function activate(orca) {
@@ -270,8 +526,12 @@ export default async function activate(orca) {
   // Linux without DISPLAY: say from the start why popups may not open (screen.mjs).
   let webviewProblem = startProblem()
   let shown = ''
+  const quit = new AbortController()
+  // Turned off while the start waited: deactivate has already run, so nothing is started after that.
+  const off = () => quit.signal.aborted
 
   async function publish() {
+    if (off()) return // Turned off while a refresh still ran, say: nothing is sent to the panel after deactivate.
     const t = TEXT[state.language]
     state.warning = webviewProblem ? t[webviewProblem] : ''
     const now = JSON.stringify(state)
@@ -318,6 +578,141 @@ export default async function activate(orca) {
     await publish()
   }
 
+  // PENDING as an earlier start left it, or null when there is none. One that can't be read (empty, cut off by a
+  // start that ended while an older version wrote it, or refused by the system) does not stop the start: it is
+  // logged by name, and the local file stands for it, as it still holds what init took until applySettings runs
+  // (see standIn). Orca's values then were not noted, so only those still at their default are given. A file the
+  // system refused is kept (`kept`): what it holds, and for which Orca profile, is not known, so removing it could
+  // lose values not yet given; the next start that can read it gives them.
+  async function readPending() {
+    let text
+    try {
+      text = await readFile(PENDING, 'utf8')
+    } catch (error) {
+      if (error.code !== 'ENOENT') return standIn(error, true)
+      await rm(STOOD_IN, { force: true }).catch(() => {}) // Left by a start that ended before it could remove it.
+      return null
+    }
+    let found
+    try {
+      found = JSON.parse(text)
+    } catch (error) {
+      return standIn(error, false)
+    }
+    // Of the right JSON but another shape (`values` not an object, or `profile` neither a path nor null), it is taken as
+    // one that can't be read, so nothing in it is given: values that are not settings would reach Orca as settings, and
+    // with a `profile` that names no profile, values that may be another profile's would be taken by this one.
+    if (found !== null && !wellShaped(found)) return standIn(new Error('it is not in the shape PENDING is written in'), false)
+    await rm(STOOD_IN, { force: true }).catch(() => {}) // Read now: what it holds is given as it is.
+    // APP is shared by every Orca profile: one written for another profile is left, neither given nor removed, for
+    // that profile's next start. `profile` is null for Orca's default profile; a PENDING with no `profile` at all was
+    // written by a version before it, which did not say, and is taken by whichever profile starts.
+    if (found && typeof found === 'object' && 'profile' in found && profileKey(found.profile) !== profileKey(process.env.ORCA_USER_DATA_PATH)) {
+      orca.log(`settings: ${PENDING} is for another Orca profile (${found.profile ? `folder ${basename(found.profile)}` : 'the default one'}), so it is left for that one`)
+      return null
+    }
+    return found
+  }
+  // The local file stands in only once: what it gives is written to STOOD_IN before anything is given, and each value
+  // is taken out of it as it is settled, as from PENDING (handOver). A start that is cut short (Orca's settings not
+  // read, turned off, ended) leaves the rest there, and the next start gives that rest, whatever applySettings has
+  // saved in the local file since. Once it is empty, giving the local file again could only overwrite a value put back
+  // to its default in Orca's settings since, so nothing is given. Not written, nothing is given, as the person's
+  // values come first, and a PENDING that can't be read is kept for a later start to stand in for. What the PENDING
+  // holds is still given once a start can read it. `values` is empty when nothing is given, so that one cut off is
+  // removed. A STOOD_IN that holds no values (the empty one of versions before this, or one that is not JSON) gives
+  // nothing either. One the system refused (busy, say) gives nothing at this start and is kept, PENDING too, as it may
+  // still hold values not given yet: the next start that can read it gives them.
+  async function standIn(error, kept) {
+    const unread = { values: {}, from: 'ask-popup.local.json', standIn: true, kept }
+    const left = await readFile(STOOD_IN, 'utf8').then((text) => text, (failed) => failed.code === 'ENOENT' ? null : failed)
+    if (left !== null && typeof left !== 'string') {
+      orca.log(`settings: ${PENDING} could not be read (${error.message}), nor ${STOOD_IN} (${left.message}), so nothing is given and both are kept for the next start`)
+      return null
+    }
+    if (left !== null) {
+      let rest = {}
+      try {
+        const found = JSON.parse(left)?.values
+        if (found && typeof found === 'object') rest = found
+      } catch {}
+      const count = Object.keys(rest).length
+      orca.log(`settings: ${PENDING} could not be read (${error.message}); ask-popup.local.json stood in for it already, so ${count ? `the ${count} values it had not given yet are given` : 'nothing is given'}`)
+      return { ...unread, values: rest }
+    }
+    orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place, once`)
+    const { values } = await bridge('form')
+    if (!values) return null
+    const noted = await writeWhole(STOOD_IN, JSON.stringify({ values })).then(() => true, (failed) =>
+      void orca.log(`settings: ${STOOD_IN} could not be written (${failed.message}), so nothing is given in place of ${PENDING}`))
+    return noted ? { ...unread, values } : { ...unread, kept: true }
+  }
+
+  // Gives Orca the settings in `pending` (see the start); `fresh` when init has just taken them.
+  async function handOver(pending, fresh) {
+    // Orca's settings that can't be read (once, say) do not stop the start: what is left in PENDING is given at the
+    // next start, and applySettings, which reads them again, shows the error if it stays.
+    const read = () => orca.settings.get().catch((error) =>
+      void orca.log(`settings: Orca's settings could not be read (${error.message}), so ${pending.from} is given at the next start`))
+    const now = await read()
+    if (off() || !now) return
+    if (fresh) {
+      pending.before = now
+      await writeWhole(PENDING, JSON.stringify(pending))
+      if (off()) return
+    }
+    const before = pending.before ?? await defaults()
+    if (off()) return
+    const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
+    const took = []
+    let writing = true
+    // A PENDING that could not be read is not written over: what the local file gives in its place is in STOOD_IN.
+    const file = pending.standIn ? STOOD_IN : PENDING
+    // Each value is taken out of the file once it is settled (given, already there, changed in Orca's settings, or
+    // refused), so that a start after this one ended compares only the rest. Not written (held, say), the rest of
+    // this start does not try again, and the next start compares those values again: one Orca already has is not
+    // given again; one put back to what Orca had before is, as nothing tells it from one never given.
+    const settled = async (key) => {
+      if (!writing) return
+      delete pending.values[key]
+      await writeWhole(file, JSON.stringify(pending)).catch((error) => {
+        writing = false
+        orca.log(`settings: ${file} could not be written (${error.message}), so the settings still in it are compared again at the next start`)
+      })
+    }
+    for (const [key, value] of Object.entries(pending.values)) {
+      // Read again for each value: one changed in Orca's settings while the one before it was given is not overwritten.
+      // One changed between this read and settings.set still is: Orca has no call that sets a value only if it is
+      // still the one read.
+      const current = await read()
+      if (off() || !current) return
+      if (isDeepStrictEqual(current[key], value) || !unchanged(current, key)) {
+        await settled(key)
+        if (off()) return
+        continue
+      }
+      try {
+        await orca.settings.set(key, value)
+        took.push(key)
+      } catch (error) {
+        // Refused by Orca (too long for it, say): Orca keeps its own, which applySettings saves. Failed because
+        // the plugin was turned off, it is given again at the next start.
+        if (off()) return
+        orca.log(`settings: ${key} from ${pending.from} was not taken: ${error.message}`)
+      }
+      await settled(key)
+      if (off()) return
+    }
+    // Not removed (held, say), the start goes on: what is left in it is compared again at the next start, and the
+    // settled values are no longer in it unless it could not be written either. A kept PENDING keeps STOOD_IN, now
+    // empty, so that the local file does not stand in for it again.
+    if (!pending.kept && await rm(PENDING, { force: true }).then(() => true, (error) =>
+      void orca.log(`settings: ${PENDING} could not be removed (${error.message}), so what is left in it is compared again at the next start`))) {
+      await rm(STOOD_IN, { force: true }).catch(() => {})
+    }
+    if (took.length) orca.log(`settings taken from ${pending.from}: ${took.join(', ')}`)
+  }
+
   async function showPanel() {
     const reply = JSON.parse(await orcaCli('plugin list --json'))
     const key = reply.result?.plugins?.map((p) => p.pluginKey).find((k) => /^[\w-]+\.ask-popup$/.test(k ?? ''))
@@ -344,14 +739,18 @@ export default async function activate(orca) {
 
   const ready = (async () => {
     if (!supportedPlatform()) throw new Error('Ask Me is not supported on this platform.')
+    stops.push(() => quit.abort())
     await beat()
+    if (off()) return
     const beating = setInterval(() => void beat().catch((error) => orca.log(`alive: ${error.message}`)), BEAT_MS)
     stops.push(() => clearInterval(beating), watchForRemoval)
-    await copyApp()
+    await copyApp(quit.signal, (line) => orca.log(line))
+    if (off()) return
     // The agents' hooks tell the user once after each plugin start that popups can't open (ask_popup.py NO_X11_MARK),
     // and the panel starts again from this worker's own DISPLAY.
     if (process.platform === 'linux') {
       for (const name of ['.no_xwayland_notice', '.screen_state']) await rm(join(LIVE, name), { force: true }).catch(() => {})
+      if (off()) return
     }
     if (process.platform === 'win32') {
       // In the background: popups use the plain window until the files are there.
@@ -361,14 +760,28 @@ export default async function activate(orca) {
         return publish()
       }, (error) => orca.log(`WebView2: ${error.message}`))
     }
+    // init saves the settings it takes from an older copy and returns them only once, so it writes them to
+    // PENDING before it saves them, and they wait there until Orca has them all: turned off or ended before
+    // then, the next start gives Orca the rest. Not written, init saves nothing and the start stops here, so
+    // the next start takes them again. The worker writes PENDING again with what Orca had (`before`), then once
+    // more as each value is settled, which takes it out (handOver), and removes it at the end. A value that is no
+    // longer what Orca had before (changed in Orca's settings since) is not overwritten, and so comes into the file
+    // with applySettings. Turned off before Orca's values were noted, they are not known: Orca's settings.get fills
+    // in the default from orca-plugin.json for each value never saved, so a value that is still the default, or that
+    // Orca does not have at all, is taken as not changed then.
     const started = await bridge('init')
-    if (started.values) {
-      for (const [key, value] of Object.entries(started.values)) await orca.settings.set(key, value)
-      orca.log(`settings taken from ${started.from}`)
-    }
+    if (started.error) throw new Error(`settings: ${started.error}`)
+    if (off()) return
+    if (started.values) await rm(STOOD_IN, { force: true }).catch(() => {}) // A new PENDING: nothing stood in for it.
+    const pending = started.values ? { values: started.values, from: started.from, profile: started.profile ?? null } : await readPending()
+    if (pending?.values) await handOver(pending, !!started.values)
+    if (off()) return
     await applySettings()
+    if (off()) return
     await refreshHooks()
+    if (off()) return
     await refresh()
+    if (off()) return
     const watcher = watch(LIVE, () => void refresh())
     watcher.on('error', () => {})
     const poll = setInterval(() => void refresh(), POLL_MS)
@@ -385,15 +798,21 @@ export default async function activate(orca) {
     }, ASK_MS)
     stops.push(() => watcher.close(), () => clearInterval(poll), () => clearInterval(looking), record.close)
   })().catch(async (error) => {
+    if (off()) return // Turned off while the start waited: no error for a panel that is gone.
     state.problem = error.message
     orca.log(`start: ${error.message}`)
     await publish()
   })
 
+  // A request that waited for the start, or for its turn, does nothing once the plugin is turned off.
+  const afterStart = async () => {
+    await ready
+    if (off()) throw new Error('Ask Me was turned off.')
+  }
   // Orca's settings, the panel's Save and the switch each write the same file: one at a time, in order.
   let queue = ready.catch(() => {})
   const serial = (fn) => {
-    const run = queue.then(fn)
+    const run = queue.then(afterStart).then(fn)
     queue = run.catch(() => {})
     return run
   }
@@ -403,7 +822,7 @@ export default async function activate(orca) {
     orca.settings.onDidChange(() => {
       clearTimeout(settling)
       settling = setTimeout(() => {
-        serial(applySettings).catch((error) => orca.log(`settings: ${error.message}`))
+        serial(applySettings).catch((error) => void (off() || orca.log(`settings: ${error.message}`)))
       }, 300)
     })
   )
@@ -414,7 +833,7 @@ export default async function activate(orca) {
   }
   // Orca's own settings page keeps the same values, so what is saved here goes there too.
   async function saveSettings(given) {
-    await ready
+    await afterStart()
     const { errors = {}, error = '', values } = await bridge('apply', given)
     if (error || Object.keys(errors).length) {
       await applySettings() // Pausing applies even next to a wrong value: go back to what Orca has.
@@ -428,14 +847,14 @@ export default async function activate(orca) {
     return { errors, error }
   }
   const change = (action) => async () => {
-    await ready
+    await afterStart()
     const result = await bridge(action)
     await refreshHooks()
     return result
   }
 
   orca.panels.handle('state', async () => {
-    await ready
+    await afterStart()
     if (!state.problem) await refreshHooks()
     return state
   })
@@ -445,11 +864,11 @@ export default async function activate(orca) {
       return bridge(action, item ? JSON.parse(await readFile(join(HISTORY, `${id}.json`), 'utf8')) : {})
     })
   }
-  orca.panels.handle('form', async () => (await ready, bridge('form')))
+  orca.panels.handle('form', async () => (await afterStart(), bridge('form')))
   orca.panels.handle('save', (given) => serial(() => saveSettings(given)))
   // Only this one value: a wrong value waiting in Orca's settings is neither saved nor in the way.
   orca.panels.handle('pause', ({ paused }) => serial(async () => {
-    await ready
+    await afterStart()
     const result = await bridge('apply', { paused })
     if (result.paused === paused) await orca.settings.set('paused', paused)
     await refreshHooks()
@@ -459,7 +878,7 @@ export default async function activate(orca) {
   orca.panels.handle('install', change('install'))
   orca.panels.handle('uninstall', change('uninstall'))
   orca.panels.handle('opencode', async ({ on }) => {
-    await ready
+    await afterStart()
     const result = await bridge('opencode', { on })
     await refreshHooks()
     return result
