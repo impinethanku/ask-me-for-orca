@@ -24,7 +24,8 @@ const LIVE = join(APP, 'live')
 const HISTORY = join(APP, 'history')
 // The settings bridge init took from an older copy, until Orca has them all (see activate).
 const PENDING = join(APP, 'orca-settings.pending.json')
-// Says that the local file has already stood in for a PENDING that could not be read (see readPending).
+// What the local file gives in place of a PENDING that could not be read, until Orca has it all; once it is empty, says
+// that the local file has already stood in for that PENDING (see standIn).
 const STOOD_IN = join(APP, 'orca-settings.pending.stood-in')
 const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
 const POLL_MS = 2000
@@ -534,10 +535,10 @@ export default async function activate(orca) {
 
   // PENDING as an earlier start left it, or null when there is none. One that can't be read (empty, cut off by a
   // start that ended while an older version wrote it, or refused by the system) does not stop the start: it is
-  // logged by name, and the local file stands for it, as it still holds what init took until applySettings runs.
-  // Orca's values then were not noted, so only those still at their default are given. A file the system refused
-  // is kept (`kept`): what it holds, and for which Orca profile, is not known, so removing it could lose values
-  // not yet given; the next start that can read it gives them.
+  // logged by name, and the local file stands for it, as it still holds what init took until applySettings runs
+  // (see standIn). Orca's values then were not noted, so only those still at their default are given. A file the
+  // system refused is kept (`kept`): what it holds, and for which Orca profile, is not known, so removing it could
+  // lose values not yet given; the next start that can read it gives them.
   async function readPending() {
     let text
     try {
@@ -563,22 +564,33 @@ export default async function activate(orca) {
     }
     return found
   }
-  // The local file stands in only once (STOOD_IN): after that start applySettings has saved Orca's values in it, so
-  // giving it again could only overwrite a value put back to its default in Orca's settings since. Noted before
-  // anything is given; not noted, nothing is given, as the person's values come first. What the PENDING holds is
-  // still given once a start can read it. `values` is empty when nothing is given, so that one cut off is removed.
+  // The local file stands in only once: what it gives is written to STOOD_IN before anything is given, and each value
+  // is taken out of it as it is settled, as from PENDING (handOver). A start that is cut short (Orca's settings not
+  // read, turned off, ended) leaves the rest there, and the next start gives that rest, whatever applySettings has
+  // saved in the local file since. Once it is empty, giving the local file again could only overwrite a value put back
+  // to its default in Orca's settings since, so nothing is given. Not written, nothing is given, as the person's
+  // values come first, and a PENDING that can't be read is kept for a later start to stand in for. What the PENDING
+  // holds is still given once a start can read it. `values` is empty when nothing is given, so that one cut off is
+  // removed. A STOOD_IN that can't be read (the empty one of versions before this, say) gives nothing either.
   async function standIn(error, kept) {
     const unread = { values: {}, from: 'ask-popup.local.json', standIn: true, kept }
-    if (await access(STOOD_IN).then(() => true, () => false)) {
-      orca.log(`settings: ${PENDING} could not be read (${error.message}); ask-popup.local.json stood in for it once already, so nothing is given`)
-      return unread
+    const left = await readFile(STOOD_IN, 'utf8').then((text) => text, (failed) => failed.code === 'ENOENT' ? null : '')
+    if (left !== null) {
+      let rest = {}
+      try {
+        const found = JSON.parse(left)?.values
+        if (found && typeof found === 'object') rest = found
+      } catch {}
+      const count = Object.keys(rest).length
+      orca.log(`settings: ${PENDING} could not be read (${error.message}); ask-popup.local.json stood in for it already, so ${count ? `the ${count} values it had not given yet are given` : 'nothing is given'}`)
+      return { ...unread, values: rest }
     }
     orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place, once`)
     const { values } = await bridge('form')
     if (!values) return null
-    const noted = await writeFile(STOOD_IN, '').then(() => true, (failed) =>
+    const noted = await writeWhole(STOOD_IN, JSON.stringify({ values })).then(() => true, (failed) =>
       void orca.log(`settings: ${STOOD_IN} could not be written (${failed.message}), so nothing is given in place of ${PENDING}`))
-    return noted ? { ...unread, values } : unread
+    return noted ? { ...unread, values } : { ...unread, kept: true }
   }
 
   // Gives Orca the settings in `pending` (see the start); `fresh` when init has just taken them.
@@ -598,17 +610,19 @@ export default async function activate(orca) {
     if (off()) return
     const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
     const took = []
-    let writing = !pending.standIn // A PENDING that could not be read is not written over.
-    // Each value is taken out of PENDING once it is settled (given, already there, changed in Orca's settings, or
+    let writing = true
+    // A PENDING that could not be read is not written over: what the local file gives in its place is in STOOD_IN.
+    const file = pending.standIn ? STOOD_IN : PENDING
+    // Each value is taken out of the file once it is settled (given, already there, changed in Orca's settings, or
     // refused), so that a start after this one ended compares only the rest. Not written (held, say), the rest of
     // this start does not try again, and the next start compares those values again: one Orca already has is not
     // given again; one put back to what Orca had before is, as nothing tells it from one never given.
     const settled = async (key) => {
       if (!writing) return
       delete pending.values[key]
-      await writeWhole(PENDING, JSON.stringify(pending)).catch((error) => {
+      await writeWhole(file, JSON.stringify(pending)).catch((error) => {
         writing = false
-        orca.log(`settings: ${PENDING} could not be written (${error.message}), so the settings still in it are compared again at the next start`)
+        orca.log(`settings: ${file} could not be written (${error.message}), so the settings still in it are compared again at the next start`)
       })
     }
     for (const [key, value] of Object.entries(pending.values)) {
@@ -635,7 +649,8 @@ export default async function activate(orca) {
       if (off()) return
     }
     // Not removed (held, say), the start goes on: what is left in it is compared again at the next start, and the
-    // settled values are no longer in it unless it could not be written either.
+    // settled values are no longer in it unless it could not be written either. A kept PENDING keeps STOOD_IN, now
+    // empty, so that the local file does not stand in for it again.
     if (!pending.kept && await rm(PENDING, { force: true }).then(() => true, (error) =>
       void orca.log(`settings: ${PENDING} could not be removed (${error.message}), so what is left in it is compared again at the next start`))) {
       await rm(STOOD_IN, { force: true }).catch(() => {})

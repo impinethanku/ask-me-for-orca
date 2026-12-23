@@ -1871,6 +1871,75 @@ test('a PENDING that cannot be read has the local file stand in for it once, not
   }, { ...defaults, skipApps: 'Code.exe' })
 })
 
+// The local file stands in for a PENDING that can't be used, broken (not JSON) or refused by the system (EACCES) start
+// after start, and that start is cut short: Orca's settings can't be read once, the plugin is turned off right after the
+// first value is given, or the process ends there (the call never returns, so the disk stays as it was at that moment).
+// The next start gives what the first did not, whatever applySettings saved in the local file meanwhile, and the start
+// after that gives nothing again, so a value put back to its default in Orca's settings since stays.
+const standInCutShort = async (how: 'get' | 'off' | 'endget' | 'endset', kept: boolean) => {
+  const saved = await readFile(local).catch(() => null)
+  const hosts = [mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults } })]
+  const got: Record<string, unknown> = {}
+  const workers: any[] = []
+  let restore = () => {}
+  let reads = 0
+  let sets = 0
+  let reached = false
+  try {
+    await mkdir(app, { recursive: true })
+    await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+    await writeFile(pending, kept ? JSON.stringify({ values: { focusApp: 'Terminal' }, from: 'old', before: defaults }) : '{"values": {"language":')
+    if (kept) restore = refuseFs((call, to) => call === 'readFile' && to === pending && 'EACCES')
+    const first = { ...main, default: (orca: any) => main.default({ ...orca, settings: {
+      ...orca.settings,
+      get: async () => {
+        reads++
+        if (how === 'get' && reads === 1) { reached = true; throw new Error('made up for the test') }
+        if (how === 'endget') { reached = true; await new Promise(() => {}) }
+        return orca.settings.get()
+      },
+      set: async (key: string, value: unknown) => {
+        await orca.settings.set(key, value)
+        if (++sets > 1) return
+        if (how === 'off') { void workers[0].deactivate(); reached = true }
+        if (how === 'endset') { reached = true; await new Promise(() => {}) }
+      }
+    } }) }
+    workers.push(await mountWorker(first, { host: hosts[0] }))
+    if (how === 'endget' || how === 'endset') await until(() => reached)
+    else await workers[0].request('state').catch(() => {}) // Answered, or refused as turned off, once the start has ended.
+    assert.ok(reached)
+    Object.assign(got, given(hosts[0]))
+    assert.notDeepEqual([got.language, got.skipApps], ['ko', 'Code.exe']) // Cut short before the local file was all given.
+    hosts.push(mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults, ...got } }))
+    workers.push(await mountWorker(main, { host: hosts[1] }))
+    assert.equal(((await workers[1].request('state')) as any).problem, '')
+    Object.assign(got, given(hosts[1]))
+    assert.deepEqual([got.language, got.skipApps], ['ko', 'Code.exe'])
+    await workers[1].deactivate()
+    // The language is put back to its default in Orca's settings; the local file says ko again only once applySettings runs.
+    await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+    hosts.push(mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults, ...got, language: defaults.language } }))
+    workers.push(await mountWorker(main, { host: hosts[2] }))
+    assert.equal(((await workers[2].request('state')) as any).problem, '')
+    assert.deepEqual(hosts[2].callsOf('settings.set'), [])
+    assert.equal(await exists(pending), kept)
+  } finally {
+    for (const worker of workers) await worker.deactivate()
+    restore()
+    await rm(pending, { force: true })
+    await rm(stoodIn, { force: true })
+    if (saved) await writeFile(local, saved)
+    else await rm(local, { force: true })
+  }
+}
+for (const how of ['get', 'off', 'endget', 'endset'] as const) {
+  for (const kept of [false, true]) {
+    const cut = { get: "Orca's settings can't be read once", off: 'turned off after one value', endget: 'the process ends while it reads Orca', endset: 'the process ends after one value' }[how]
+    test(`a PENDING ${kept ? 'the system refuses to read' : 'that is broken'}: the next start gives the rest when the local file's stand-in is cut short (${cut}), and once only`, { timeout: 60000 }, () => standInCutShort(how, kept))
+  }
+}
+
 // As above, with the system itself refusing to read the file (EACCES; EBUSY on Windows while another process holds it).
 for (const code of ['EACCES', 'EBUSY']) {
   test(`a PENDING the system refuses to read (${code}) is named in the log and kept, and the start goes on`, { timeout: 60000 }, async () => {
