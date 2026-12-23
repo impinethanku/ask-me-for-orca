@@ -128,7 +128,7 @@ Press **Preview popup** to see one right away.
 
 Press **Settings** in the panel. The same settings are in Orca Settings → Plugins → Ask Me.
 
-<img src="media/settings-1.png" alt="The first half of the settings with each one explained: which questions, language, skipped apps, add a running app, and skipped folders">
+<img src="media/settings-1.png" alt="The first half of the settings with each one explained: language, which questions, other chats' questions in Orca, skipped apps, add a running app, and skipped folders">
 
 <img src="media/settings-2.png" alt="The second half of the settings with each one explained: time limit, two away times, answer in the app, image folder, and disconnect">
 
