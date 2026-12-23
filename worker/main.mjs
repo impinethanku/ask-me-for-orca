@@ -157,19 +157,25 @@ const partOf = (copy, name) => join(APP, `${name}.${copy.tag}.part`)
 const PART = /\.(\d+)-[0-9a-f]+\.part$/
 // `<name>.part`, from versions before the token, says no process: it is left alone while a copy may still use it.
 const OLD_PART_MS = 10 * 60 * 1000
-// The token of the copy that started last, in this worker or another Orca's: a stopped copy puts no more files in place
-// once a later one has started (placeRest).
-const LATEST = join(APP, 'copy.latest')
+// Each start leaves an empty file of its own in APP, `copy.<token>.start`, so that a stopped copy puts no more files in
+// place once a later one has started, in this worker or another Orca's (placeRest). Marks are only ever made new, never
+// written over: a start looking at them, or an antivirus or another process holding one, can't keep a later start's
+// mark from being left. A start removes its own process's previous mark once its own is there, and clearParts those of
+// processes that no longer run.
+const MARK = /^copy\.(\d+)-[0-9a-f]+\.start$/
+const markOf = (copy) => `copy.${copy.tag}.start`
+let lastMark = '' // The mark of this process's previous start.
 
 /**
- * Removes the temporary files a worker that no longer runs left in APP (ended while copying, say). Those of
- * a running process stay, this one's too: an earlier start in this process removes its own.
+ * Removes the temporary files and start marks a worker that no longer runs left in APP (ended while copying, say).
+ * Those of a running process stay, this one's too: an earlier start in this process removes its own.
  */
 async function clearParts() {
   for (const name of await readdir(APP).catch(() => [])) {
-    if (!name.endsWith('.part')) continue
+    const mark = MARK.exec(name)
+    if (!mark && !name.endsWith('.part')) continue
     const file = join(APP, name)
-    const pid = Number(PART.exec(name)?.[1])
+    const pid = Number((mark ?? PART.exec(name))?.[1])
     const left = pid ? pid !== process.pid && !alive(pid)
       : await stat(file).then((found) => Date.now() - found.mtimeMs > OLD_PART_MS, () => false)
     if (left) await rm(file, { recursive: true, force: true }).catch(() => {})
@@ -215,18 +221,25 @@ async function copyOnce(copy, signal) {
 export const copyAgain = (error, platform = process.platform) =>
   error.code === 'EBUSY' || (platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES'))
 
+/** Whether a start that began after this one has left its mark (see MARK). */
+const laterStart = (copy) => copy.before !== null && readdir(APP).then((names) =>
+  names.some((name) => MARK.test(name) && name !== markOf(copy) && !copy.before.has(name)), () => false)
+
 /**
  * Puts in place the files copied but not yet in place, when the copy stopped while files were taking their
  * real names. A held file (copyAgain) is tried again until PLACE_MS has passed; then, or after any other
- * error, that file keeps its old version and the next ones are still put in place.
+ * error, that file keeps its old version and the next ones are still put in place. It stops at once when a
+ * later start has left its mark (laterStart), and only then.
  */
 async function placeRest(copy) {
   const until = Date.now() + PLACE_MS
   for (const name of [...copy.ready]) {
     for (;;) {
       // A later start's copy may already be in place, and its files are newer: this one stops, and its temporary
-      // files are removed. One that started between this look and the rename can still be overwritten.
-      if (await readFile(LATEST, 'utf8').then((tag) => tag !== copy.tag, () => false)) return
+      // files are removed. A later start is one whose mark was not there when this one started (copyApp), so no
+      // clock is used. One that started between this look and the rename can still be overwritten. Not able to
+      // tell (APP could not be read, at the start or now), this one puts its files in place.
+      if (await laterStart(copy)) return
       try {
         await appFiles.rename(partOf(copy, name), join(APP, name))
         copy.ready.delete(name)
@@ -246,14 +259,22 @@ async function placeRest(copy) {
  * Stopped while files are taking their real names, the rest are put in place first (placeRest): stopping
  * there would leave old and new files mixed, the one thing copying in two steps is for. A file still held
  * after PLACE_MS, or one that fails for another reason, does stay old next to new ones, and so do the files
- * not yet in place if Orca ends the worker before then; the next start copies all of them again.
+ * not yet in place if Orca ends the worker before then; the next start copies all of them again. So do the
+ * files left when a later start's mark stops placeRest, if that start does not put its own in place.
  */
 async function copyApp(signal) {
-  const copy = { done: new Set(), ready: new Set(), placing: false, tag: `${process.pid}-${randomBytes(4).toString('hex')}` }
-  await clearParts()
-  // Not written (held on Windows, say), an earlier start that is still putting files in place does not see this one.
+  const copy = { done: new Set(), ready: new Set(), placing: false, tag: `${process.pid}-${randomBytes(4).toString('hex')}`, before: null }
   await mkdir(APP, { recursive: true })
-  await writeWhole(LATEST, copy.tag).catch(() => {})
+  // Its own mark first, then the marks already there: those are the earlier starts'. Two starts that leave their marks
+  // at the same moment may each count the other's as earlier, and then neither stops for the other, as without marks.
+  // Not left (APP not writable, say), an earlier start that is still putting files in place does not see this one;
+  // this one still puts all its own files in place.
+  if (await writeFile(join(APP, markOf(copy)), '', { flag: 'wx' }).then(() => true, () => false)) {
+    if (lastMark) await rm(join(APP, lastMark), { force: true }).catch(() => {})
+    lastMark = markOf(copy)
+  }
+  copy.before = await readdir(APP).then((names) => new Set(names.filter((name) => MARK.test(name))), () => null)
+  await clearParts()
   try {
     for (let tries = 1; ; tries++) {
       signal.throwIfAborted()

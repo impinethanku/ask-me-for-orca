@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access, utimes } from 'node:fs/promises'
+import fsp, { mkdtemp, readFile, readdir, writeFile, mkdir, rm, access, utimes } from 'node:fs/promises'
 import childProcess, { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -756,11 +756,88 @@ test('a file that fails for another reason while files are put in place leaves t
   }
 })
 
+// The worker's own writeFile and rename (node:fs/promises, not appFiles) fail with EPERM where `refused` says so, as
+// on Windows while another process holds the file: the same in the code before and after start marks.
+const refuseFs = (refused: (call: 'writeFile' | 'rename', to: string) => boolean | Promise<boolean>) => {
+  const real = { writeFile: fsp.writeFile, rename: fsp.rename }
+  const swap = (call: 'writeFile' | 'rename', file: string, rest: any[]) => async () => {
+    if (typeof file === 'string' && await refused(call, file)) throw Object.assign(new Error(`EPERM: made up for the test, ${call} '${file}'`), { code: 'EPERM' })
+    return (real[call] as any)(...rest)
+  }
+  Object.assign(fsp, {
+    writeFile: (file: any, ...rest: any[]) => swap('writeFile', file, [file, ...rest])(),
+    rename: (from: any, to: any) => swap('rename', to, [from, to])()
+  })
+  syncBuiltinESMExports()
+  const restore = () => {
+    Object.assign(fsp, real)
+    syncBuiltinESMExports()
+  }
+  undo.push(restore)
+  return restore
+}
+// What a start leaves to say that it started: copy.latest, or a mark of its own, and their temporary files.
+const startFile = (file: string) => basename(file).startsWith('copy.')
+
+// A start whose mark could not be left (held on Windows, say) stops putting its files in place only for a later start,
+// never for the earlier one whose mark is still there: turned off while a file is held, it puts every file in place.
+test('a start that could not leave its mark still puts all its files in place once turned off', { timeout: 60000 }, async () => {
+  const names = await appNames()
+  const first = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await first.request('state')) as any).problem, '')
+  } finally {
+    await first.deactivate()
+  }
+  for (const name of names) await writeFile(join(app, name), 'OLD')
+  const restore = refuseFs((_, to) => startFile(to))
+  const real = main.appFiles.rename
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
+  let calls = 0
+  let held = false
+  main.appFiles.rename = async (from: string, to: string) => {
+    if (++calls === 6) {
+      held = true
+      await gate // Held until the plugin is turned off, then given up: copyApp goes on to placeRest at once.
+      throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    }
+    return real(from, to)
+  }
+  const fresh = async () => {
+    for (const name of names) {
+      if (!(await readFile(join(app, name))).equals(await readFile(new URL(`../popup/${name}`, import.meta.url)))) return false
+    }
+    return true
+  }
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => held)
+    } finally {
+      await worker.deactivate()
+      release()
+    }
+    await until(fresh)
+    assert.ok(calls > 6, String(calls)) // The held file was tried again.
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    release()
+    main.appFiles.rename = real
+    restore()
+  }
+})
+
 // A start turned off while a file is held keeps putting files in place for a moment (placeRest); a later start,
 // in this worker or another Orca's, may copy all of them meanwhile. The earlier start's files are older, so once
-// the later copy has started they no longer take the real names.
-test("a start turned off while a file is held puts nothing in place over a later start's copy", { timeout: 60000 }, async () => {
+// the later copy has started they no longer take the real names. Time stands still for the earlier start until
+// the later one has copied, so it is still trying however long that takes, and only the later start's mark stops it.
+// `later` runs once the earlier start is putting files in place, before the later one starts.
+const overLaterCopy = async (later: () => unknown = () => {}) => {
   const names = await appNames()
+  const now = Date.now
+  undo.push(() => (Date.now = now))
   const real = main.appFiles.rename
   let release = () => {}
   const gate = new Promise<void>((resolve) => (release = resolve))
@@ -784,10 +861,13 @@ test("a start turned off while a file is held puts nothing in place over a later
     const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
     try {
       await until(() => held > 0)
+      await later()
+      const frozen = Date.now()
+      Date.now = () => frozen
     } finally {
-      await worker.deactivate() // While copyApp waits to try again: the held file is tried again for PLACE_MS.
+      await worker.deactivate() // While copyApp waits to try again: the held file is tried again, PLACE_MS from now.
     }
-    const later = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    const second = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
     try {
       await until(() => placed.filter((step) => step.startsWith('new')).length === names.length)
       const tries = held
@@ -797,13 +877,21 @@ test("a start turned off while a file is held puts nothing in place over a later
       assert.deepEqual(placed.filter((step) => step.startsWith('old')), [])
       assert.deepEqual(await leftovers(), [])
     } finally {
-      await later.deactivate()
+      await second.deactivate()
     }
   } finally {
+    Date.now = now
     release()
     main.appFiles.rename = real
   }
-})
+}
+
+test("a start turned off while a file is held puts nothing in place over a later start's copy", { timeout: 60000 }, () => overLaterCopy())
+
+// On Windows a file another start is reading (placeRest looks before each try), or one an antivirus has just opened,
+// can't be written over by rename (EPERM). The later start's mark is left all the same.
+test("a later start's mark is left while a file there can't be written over, and the earlier start stops for it", { timeout: 60000 }, () =>
+  overLaterCopy(() => refuseFs(async (call, to) => call === 'rename' && startFile(to) && await exists(to))))
 
 // A worker turned off, or another Orca, cleans up its temporary files while a new start copies to the same folder.
 test("another start's cleanup leaves this start's temporary files alone", { timeout: 60000 }, async () => {
@@ -872,6 +960,31 @@ test('temporary files left by workers that no longer run are removed, not those 
   } finally {
     await worker.deactivate()
     for (const file of [dead, running, mine, fresh, old]) await rm(file, { force: true })
+  }
+})
+
+// A start's mark stays while its process runs (an earlier start there may still be putting files in place), and only
+// this process's newest start keeps one.
+test('start marks of workers that no longer run are removed, and of this one only the newest stays', { timeout: 60000 }, async () => {
+  await mkdir(app, { recursive: true })
+  const dead = join(app, 'copy.999999-0a1b2c3d.start')
+  const running = join(app, `copy.${process.ppid}-0a1b2c3d.start`) // Another worker, still running.
+  for (const file of [dead, running]) await writeFile(file, '')
+  const marks = async () => (await readdir(app)).filter((name) => name.startsWith(`copy.${process.pid}-`))
+  try {
+    for (let i = 0; i < 2; i++) {
+      const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+      try {
+        assert.equal(((await worker.request('state')) as any).problem, '')
+      } finally {
+        await worker.deactivate()
+      }
+      assert.equal((await marks()).length, 1, (await marks()).join())
+    }
+    assert.equal(await exists(dead), false)
+    assert.equal(await exists(running), true)
+  } finally {
+    for (const file of [dead, running]) await rm(file, { force: true })
   }
 })
 
