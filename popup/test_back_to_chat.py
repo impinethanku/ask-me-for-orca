@@ -36,6 +36,46 @@ def setUpModule():
 
 BOT = "folder:5b1c0f3e-0000-4000-8000-000000000001"
 REPO = "6d2a9e41-0000-4000-8000-000000000002::C:/work/repo"
+CHAT_A = orca_tab.asker("chat-a")  # What shows the chat that asked in most tests: its own tab.
+
+# A group room with two threads, and another room, as orchestration.db keeps them (make_rooms).
+ROOM, THREAD, OTHER_THREAD, OTHER_ROOM = "room-7f3a", "thread-1c2d", "thread-9e8f", "room-0b5e"
+MEMBER = orca_tab.GROUP_CHAT + "a1"  # A member of ROOM itself.
+THREAD_MEMBER = orca_tab.GROUP_CHAT + "b2"  # A member of THREAD.
+TERM, TERM2 = "tab-term-1", "tab-term-2"  # Terminal tabs: the tab id is also ORCA_TAB_ID in the terminal.
+FLOAT_TERM, FLOAT_CHAT = "tab-float-1", "chat-floating"  # In the floating terminal panel.
+PLACE_TABS = [{"id": "room-tab", "entityId": ROOM, "contentType": "room"},
+              {"id": "thread-tab", "entityId": THREAD, "contentType": "room"},
+              {"id": "other-thread-tab", "entityId": OTHER_THREAD, "contentType": "room"},
+              {"id": "other-room-tab", "entityId": OTHER_ROOM, "contentType": "room"},
+              {"id": TERM, "entityId": TERM, "contentType": "terminal"},
+              {"id": TERM2, "entityId": TERM2, "contentType": "terminal"}]
+FLOATING_TABS = [{"id": FLOAT_TERM, "entityId": FLOAT_TERM, "contentType": "terminal"},
+                 {"id": orca_tab.TAB + FLOAT_CHAT, "entityId": FLOAT_CHAT, "contentType": "agent-session"}]
+ROOMS = [{"id": ROOM, "hostId": "local", "name": "Team", "folder": "C:/work/team",
+          "members": [{"sessionId": MEMBER}, {"sessionId": orca_tab.GROUP_CHAT + "c3"}],
+          "threads": [{"id": THREAD, "members": [{"sessionId": THREAD_MEMBER}]},
+                      {"id": OTHER_THREAD, "members": [{"sessionId": orca_tab.GROUP_CHAT + "d4"}]}],
+          "remoteMembers": [], "formerSessionIds": []},
+         {"id": OTHER_ROOM, "hostId": "local", "members": [{"sessionId": orca_tab.GROUP_CHAT + "e5"}], "threads": []}]
+
+
+def make_rooms(folder, rooms=None, raw=None, wal=False):
+    """<folder>/orchestration.db with the table bot_groups, one row for each room (or the raw texts given)."""
+    db = Path(folder, "orchestration.db")
+    db.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(db)
+    try:
+        if wal:
+            connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("CREATE TABLE IF NOT EXISTS bot_groups (id TEXT PRIMARY KEY, record TEXT NOT NULL)")
+        connection.execute("DELETE FROM bot_groups")
+        rows = raw if raw is not None else [json.dumps(room) for room in (ROOMS if rooms is None else rooms)]
+        connection.executemany("INSERT INTO bot_groups VALUES (?, ?)", [(f"row-{n}", text) for n, text in enumerate(rows)])
+        connection.commit()
+    finally:
+        connection.close()
+    return db
 
 
 def key(*parts):
@@ -61,8 +101,9 @@ def leaf(group_id):
 
 def make_record(folder, open_chat="chat-a", workspace=BOT, profile="default", parts=None, wal=False):
     """profiles/<profile>/profile-state.db with workspace shown and open_chat as its open tab. Another chat of the
-    same workspace and a repository workspace (whose open tab is also open_chat) are in it too. Unless parts give
-    one, the shown workspace's layout has each of its groups on screen."""
+    same workspace, room, thread and terminal tabs (PLACE_TABS), the floating panel (FLOATING_TABS) and a repository
+    workspace (whose open tab is also open_chat) are in it too. Unless parts give one, the shown workspace's layout
+    has each of its groups on screen."""
     db = Path(folder, "profiles", profile, "profile-state.db")
     db.parent.mkdir(parents=True, exist_ok=True)
     other = REPO if workspace == BOT else BOT
@@ -73,10 +114,14 @@ def make_record(folder, open_chat="chat-a", workspace=BOT, profile="default", pa
         key("tabGroups", workspace): [{"id": "group-1", "activeTabId": orca_tab.TAB + open_chat},
                                       {"id": "group-2", "activeTabId": orca_tab.TAB + "chat-in-group-2"}],
         key("unifiedTabs", workspace): [*map(tab, dict.fromkeys([open_chat, "chat-b", "chat-in-group-2"])),
-                                        {"id": "terminal-1", "entityId": "pty-1", "contentType": "terminal"}],
+                                        {"id": "terminal-1", "entityId": "pty-1", "contentType": "terminal"},
+                                        *PLACE_TABS],
         key("activeGroupIdByWorktree", other): "group-9",
         key("tabGroups", other): [{"id": "group-9", "activeTabId": orca_tab.TAB + "chat-elsewhere"}],
         key("unifiedTabs", other): [tab("chat-elsewhere")],
+        key("activeGroupIdByWorktree", orca_tab.FLOATING): "group-f",
+        key("tabGroups", orca_tab.FLOATING): [{"id": "group-f", "activeTabId": FLOAT_TERM}],
+        key("unifiedTabs", orca_tab.FLOATING): FLOATING_TABS,
     }
     rows.update(parts or {})
     groups = rows.get(key("tabGroups", workspace))
@@ -114,7 +159,8 @@ def screen_record(folder, *active, in_use="group-1"):
     return make_record(folder, "chat-b", parts={
         key("activeGroupIdByWorktree", BOT): in_use,
         key("tabGroups", BOT): [{"id": f"group-{n}", "activeTabId": tab_id} for n, tab_id in enumerate(active, 1)],
-        key("unifiedTabs", BOT): [tab("chat-a"), tab("chat-b"), *NOT_CHAT_TABS]})
+        key("unifiedTabs", BOT): [tab("chat-a"), tab("chat-b"), tab(MEMBER), tab(THREAD_MEMBER), *NOT_CHAT_TABS,
+                                  *PLACE_TABS]})
 
 
 class RecordTests(unittest.TestCase):
@@ -139,11 +185,12 @@ class RecordTests(unittest.TestCase):
         self.assertTrue(orca_tab.showing("chat-a", self.folder))
         self.assertFalse(orca_tab.showing("chat-elsewhere", self.folder))
 
-    def test_no_chat_or_a_group_room_never_matches(self):
+    def test_no_chat_never_matches(self):
         make_record(self.folder, "bot-group-member-1")
-        for chat in ("", None, "bot-group-member-1", "orca_session_id:"):
+        for chat in ("", None, "orca_session_id:"):
             with self.subTest(chat=chat):
                 self.assertFalse(orca_tab.showing(chat, self.folder))
+        self.assertTrue(orca_tab.showing("bot-group-member-1", self.folder))  # A room member's own chat tab.
 
     def test_missing_or_changed_record_is_not_known(self):
         self.assertFalse(orca_tab.showing("chat-a", self.folder))  # No record at all.
@@ -248,7 +295,7 @@ class RecordTests(unittest.TestCase):
         """on_screen goes by the same rule as the popup appearing (shown_chats), in one read of the record."""
         def shows(*active, in_use="group-1"):
             screen_record(self.folder, *active, in_use=in_use)
-            return orca_tab.on_screen("chat-a", self.folder)
+            return orca_tab.on_screen(CHAT_A, self.folder)
         self.assertIs(shows(orca_tab.TAB + "chat-a"), True)
         self.assertIs(shows("terminal-1", orca_tab.TAB + "chat-a"), True)  # In the group not in use.
         self.assertIs(shows("terminal-1", orca_tab.TAB + "chat-a", in_use="group-2"), True)
@@ -260,9 +307,10 @@ class RecordTests(unittest.TestCase):
         self.assertIsNone(shows("terminal-1", "settings-1"))
         self.assertIs(shows(orca_tab.TAB + "chat-a", "settings-1"), True)  # The group in use still counts.
         self.assertIsNone(shows("settings-1", orca_tab.TAB + "chat-a"))  # The other group alone is not known.
-        self.assertIsNone(orca_tab.on_screen("chat-a", self.folder / "nowhere"))  # No record.
-        self.assertIsNone(orca_tab.on_screen("", self.folder))
-        self.assertIsNone(orca_tab.on_screen(orca_tab.GROUP_CHAT + "x", self.folder))
+        self.assertIsNone(orca_tab.on_screen(CHAT_A, self.folder / "nowhere"))  # No record.
+        self.assertIsNone(orca_tab.on_screen(frozenset(), self.folder))
+        self.assertIsNone(orca_tab.on_screen(orca_tab.asker("", ""), self.folder))
+        self.assertIsNone(orca_tab.on_screen(orca_tab.asker(orca_tab.GROUP_CHAT + "x", folder=self.folder), self.folder))
         reads = []
         real = orca_tab.session
         with patch.object(orca_tab, "session", lambda db: reads.append(db) or real(db)):
@@ -309,7 +357,7 @@ class WatchTests(unittest.TestCase):
         return self.front
 
     def test_passing_through_does_not_close(self):
-        watch = orca_tab.Watch("chat-a", self.in_front)
+        watch = orca_tab.Watch(CHAT_A, self.in_front)
         self.assertFalse(watch.back(0.0))
         self.assertFalse(watch.back(0.3))
         self.open = False  # Gone on to another chat.
@@ -321,7 +369,7 @@ class WatchTests(unittest.TestCase):
 
     def test_closes_within_a_second_of_staying(self):
         self.open = False  # On another chat when the popup appears, then on to the chat that asked.
-        watch = orca_tab.Watch("chat-a", self.in_front)
+        watch = orca_tab.Watch(CHAT_A, self.in_front)
         self.assertFalse(watch.back(0.0))
         self.open = True
         now, closed = 1.0, None
@@ -335,14 +383,14 @@ class WatchTests(unittest.TestCase):
 
     def test_orca_behind_does_not_close_and_is_asked_less_often(self):
         self.front = False
-        watch = orca_tab.Watch("chat-a", self.in_front)
+        watch = orca_tab.Watch(CHAT_A, self.in_front)
         for step in range(30):  # Three seconds of run_ui's loop.
             self.assertFalse(watch.back(step / 10))
         self.assertLessEqual(self.asked, 3 / orca_tab.BEHIND_SEC + 1)
 
     def test_front_window_is_not_asked_while_another_chat_is_open(self):
         self.open = False
-        watch = orca_tab.Watch("chat-a", self.in_front)
+        watch = orca_tab.Watch(CHAT_A, self.in_front)
         for step in range(30):
             self.assertFalse(watch.back(step / 10))
         self.assertEqual(self.asked, 0)
@@ -352,7 +400,7 @@ class WatchTests(unittest.TestCase):
         asked only every BEHIND_MAX_SEC, then a few seconds on another chat, then the chat that asked. Only the asks
         are spaced out, not the reads."""
         self.open, self.front = None, True  # The screen can't be known.
-        watch = orca_tab.Watch("chat-a", self.in_front)
+        watch = orca_tab.Watch(CHAT_A, self.in_front)
         step, asked = 0, 0
         while step < 200 * 10 or self.asked == asked:  # Leave just after an ask: the longest wait for the next.
             asked = self.asked
@@ -372,7 +420,7 @@ class WatchTests(unittest.TestCase):
         """After a long stay on a screen not known, the chat that asked is opened and the user goes straight
         to another app and back: the gap that grew there is not carried over."""
         self.open, self.front = None, True
-        watch = orca_tab.Watch("chat-a", self.in_front)
+        watch = orca_tab.Watch(CHAT_A, self.in_front)
         for step in range(200 * 10):
             self.assertFalse(watch.back(step / 10))
         self.open, self.front = True, False  # Opens the chat, and at once another app.
@@ -388,7 +436,7 @@ class WatchTests(unittest.TestCase):
         then the user goes back to that screen and on to another app: the late ask from before is not waited for, so
         coming back to the chat closes the popup."""
         self.open, self.front = None, True
-        watch = orca_tab.Watch("chat-a", self.in_front)
+        watch = orca_tab.Watch(CHAT_A, self.in_front)
         step, asked = 0, 0
         while step < 200 * 10 or self.asked == asked:  # Leave just after an ask: the longest wait for the next.
             asked = self.asked
@@ -415,7 +463,7 @@ class WatchTests(unittest.TestCase):
         """The chat is already open in Orca and the user is in another app; coming back changes nothing in the record."""
         self.front = False
         with patch.object(orca_tab, "FRONT_FIRST", windows):
-            watch = orca_tab.Watch("chat-a", self.in_front)
+            watch = orca_tab.Watch(CHAT_A, self.in_front)
             for step in range(50):
                 self.assertFalse(watch.back(step / 10))
             self.front = True
@@ -440,7 +488,7 @@ class WatchTests(unittest.TestCase):
         self.front = False
         changes = iter(range(10 ** 6))
         with patch.object(orca_tab, "FRONT_FIRST", True), patch.object(orca_tab, "stamp", lambda folder=None: next(changes)):
-            watch = orca_tab.Watch("chat-a", self.in_front)
+            watch = orca_tab.Watch(CHAT_A, self.in_front)
             for step in range(100):
                 self.assertFalse(watch.back(step / 10))
         self.assertEqual(self.reads, 0)
@@ -450,7 +498,7 @@ class WatchTests(unittest.TestCase):
         changes = iter(range(10 ** 6))
         with patch.object(orca_tab, "stamp", lambda folder=None: next(changes)):  # Orca writes all the time.
             self.open = False
-            watch = orca_tab.Watch("chat-a", self.in_front)
+            watch = orca_tab.Watch(CHAT_A, self.in_front)
             self.assertFalse(watch.back(0.0))
             self.open = True
             now, closed = 1.0, None
@@ -466,7 +514,7 @@ class WatchTests(unittest.TestCase):
         for windows in (False, True):
             with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):
                 self.open, self.front, self.reads = True, True, 0
-                watch = orca_tab.Watch("chat-a", self.in_front)
+                watch = orca_tab.Watch(CHAT_A, self.in_front)
                 for step in range(50):
                     self.assertFalse(watch.back(step / 10))
                 reads = self.reads
@@ -484,7 +532,7 @@ class WatchTests(unittest.TestCase):
         for windows in (False, True):
             with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):
                 self.open, self.front = None, True  # The screen can't be known.
-                watch = orca_tab.Watch("chat-a", self.in_front)
+                watch = orca_tab.Watch(CHAT_A, self.in_front)
                 for step in range(30):
                     self.assertFalse(watch.back(step / 10))
                 self.front = False  # Another app.
@@ -502,7 +550,7 @@ class WatchTests(unittest.TestCase):
         for windows in (False, True):
             with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):
                 self.open, self.front = True, None  # The front window can't be told.
-                watch = orca_tab.Watch("chat-a", self.in_front)
+                watch = orca_tab.Watch(CHAT_A, self.in_front)
                 for step in range(30):
                     self.assertFalse(watch.back(step / 10))
                 self.front = True
@@ -519,13 +567,13 @@ class WatchTests(unittest.TestCase):
         def broken(*args):
             raise TypeError("unhashable type: 'dict'")
         with patch.object(orca_tab, "on_screen", broken):
-            self.assertFalse(orca_tab.Watch("chat-a", self.in_front).back(1.0))
-        self.assertFalse(orca_tab.Watch("chat-a", broken).back(1.0))
+            self.assertFalse(orca_tab.Watch(CHAT_A, self.in_front).back(1.0))
+        self.assertFalse(orca_tab.Watch(CHAT_A, broken).back(1.0))
 
-    def test_no_chat_reads_nothing(self):
+    def test_no_place_reads_nothing(self):
         with patch.object(orca_tab, "session", side_effect=AssertionError("read")):
-            for chat in ("", None, "bot-group-member-x"):
-                self.assertFalse(orca_tab.Watch(chat, self.in_front).back(1.0))
+            for places in (frozenset(), None, "chat-a", frozenset({orca_tab.NOT_KNOWN}), [["chat"]]):
+                self.assertFalse(orca_tab.Watch(places, self.in_front).back(1.0))
 
 
 class WatchCostTests(unittest.TestCase):
@@ -548,13 +596,13 @@ class WatchCostTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def run_for(self, windows, front, written):
+    def run_for(self, windows, front, written, places=CHAT_A):
         def in_front():
             self.asks += 1
             return front
         seconds = self.MINUTES * 60
         with patch.object(orca_tab, "FRONT_FIRST", windows, create=True):
-            watch = orca_tab.Watch("chat-a", in_front, self.folder)
+            watch = orca_tab.Watch(places, in_front, self.folder)
             for step in range(seconds * 10):
                 now = step / 10
                 if written and step % round(orca_tab.CHECK_SEC * 10) == 0:
@@ -607,7 +655,7 @@ class WatchCostTests(unittest.TestCase):
             self.asks += 1
             return front
         with patch.object(orca_tab, "FRONT_FIRST", False):
-            watch = orca_tab.Watch("chat-a", in_front, self.folder)
+            watch = orca_tab.Watch(CHAT_A, in_front, self.folder)
             step = 0
             while step < 3600 * 10 or self.asks == asked:  # Come back just after an ask: the longest wait.
                 asked = self.asks
@@ -621,6 +669,24 @@ class WatchCostTests(unittest.TestCase):
         self.assertIsNotNone(closed)
         self.assertLessEqual(closed - back, orca_tab.BEHIND_MAX_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC)
 
+
+    def test_a_room_or_a_terminal_costs_what_a_chat_costs(self):
+        """The room is read once for the popup, not while watching: the record and the front window are read as
+        often as for a chat."""
+        make_rooms(self.folder)
+        room = orca_tab.asker(MEMBER, folder=self.folder)
+        self.assertIn(("room", ROOM), room)
+        self.MINUTES = 2
+        with patch.object(orca_tab, "room_of", side_effect=AssertionError("room read while watching")):
+            for windows, front, written in ((True, True, False), (True, True, True), (True, False, True),
+                                            (False, True, False), (False, True, True), (False, False, True)):
+                with self.subTest(windows=windows, front=front, written=written):
+                    costs = []
+                    for places in (CHAT_A, room, orca_tab.asker("", TERM)):
+                        self.reads = self.asks = 0
+                        costs.append(self.run_for(windows, front, written, places))
+                    self.assertEqual(costs[1], costs[0])
+                    self.assertEqual(costs[2], costs[0])
 
 class ScreenTests(unittest.TestCase):
     """Each row of the table of what closes the popup, on real records of Orca's screen, the Windows way (FRONT_FIRST)
@@ -646,9 +712,9 @@ class ScreenTests(unittest.TestCase):
                 return now
         return None
 
-    def watch(self, *active, in_use="group-1"):
+    def watch(self, *active, in_use="group-1", places=CHAT_A):
         self.show(*active, in_use=in_use)
-        watch = orca_tab.Watch("chat-a", lambda: self.front, self.folder)
+        watch = orca_tab.Watch(places, lambda: self.front, self.folder)
         self.assertIsNone(self.run_for(watch, 3))
         return watch
 
@@ -738,7 +804,7 @@ class ScreenTests(unittest.TestCase):
                 with self.subTest(start="a record that can't be read"):
                     db = Path(self.folder, "profiles", "default", "profile-state.db")
                     db.write_bytes(b"not a database")
-                    watch = orca_tab.Watch("chat-a", lambda: self.front, self.folder)
+                    watch = orca_tab.Watch(CHAT_A, lambda: self.front, self.folder)
                     self.assertIsNone(self.run_for(watch, 5))
                     db.unlink()
                     self.show(orca_tab.TAB + "chat-a")
@@ -766,6 +832,109 @@ class ScreenTests(unittest.TestCase):
                         self.show(start)
                         self.assertIsNone(self.run_for(watch, 5))
 
+
+    def room(self, member):
+        """What shows a room member's question, with orchestration.db in place."""
+        make_rooms(self.folder)
+        return orca_tab.asker(member, folder=self.folder)
+
+    def test_seeing_the_room_or_the_thread_from_another_tab_closes(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for member, start, target in ((MEMBER, "terminal-1", "room-tab"), (MEMBER, "thread-tab", "room-tab"),
+                                              (MEMBER, orca_tab.TAB + "chat-b", "room-tab"),
+                                              (THREAD_MEMBER, "room-tab", "thread-tab"),
+                                              (THREAD_MEMBER, "other-thread-tab", "thread-tab"),
+                                              (THREAD_MEMBER, "editor-1", "thread-tab")):
+                    with self.subTest(member=member, start=start):
+                        watch = self.watch(start, places=self.room(member))
+                        self.assert_closes_on_seeing(watch, target)
+                with self.subTest("beside a terminal in use"):
+                    watch = self.watch("terminal-1", places=self.room(MEMBER))
+                    self.assert_closes_on_seeing(watch, "terminal-1", "room-tab", in_use="group-1")
+
+    def test_another_thread_of_the_same_room_does_not_close(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for member, target in ((MEMBER, "thread-tab"), (THREAD_MEMBER, "other-thread-tab"),
+                                       (THREAD_MEMBER, "room-tab")):
+                    with self.subTest(member=member, target=target):
+                        watch = self.watch("terminal-1", places=self.room(member))
+                        self.show(target)
+                        self.assertIsNone(self.run_for(watch, 5))
+
+    def test_back_from_another_app_to_the_room_or_the_terminal_closes(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for name, places, start, target in (
+                        ("room", lambda: self.room(MEMBER), "terminal-1", "room-tab"),
+                        ("room already on screen", lambda: self.room(MEMBER), "room-tab", "room-tab"),
+                        ("thread", lambda: self.room(THREAD_MEMBER), "room-tab", "thread-tab"),
+                        ("terminal", lambda: orca_tab.asker("", TERM), TERM2, TERM),
+                        ("terminal already on screen", lambda: orca_tab.asker("", TERM), TERM, TERM)):
+                    with self.subTest(name):
+                        self.front = False
+                        watch = self.watch(start, places=places())
+                        self.assertIsNone(self.run_for(watch, 3))
+                        self.front = True
+                        self.show(target)
+                        back = self.step / 10
+                        closed = self.run_for(watch, 15)
+                        self.assertIsNotNone(closed)
+                        self.assertLessEqual(closed - back,
+                                             orca_tab.BEHIND_SEC + orca_tab.DWELL_SEC + orca_tab.READ_GAP_SEC + 0.2)
+
+    def test_seeing_the_terminal_from_another_tab_closes(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for start in (TERM2, "terminal-1", orca_tab.TAB + "chat-b", "room-tab", (TERM2, "editor-1")):
+                    with self.subTest(start=start):
+                        start = start if isinstance(start, tuple) else (start,)
+                        watch = self.watch(*start, places=orca_tab.asker("", TERM))
+                        self.assert_closes_on_seeing(watch, TERM)
+
+    def test_a_room_or_a_terminal_already_on_screen_stays(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for name, places, active in (("room", lambda: self.room(MEMBER), ("room-tab",)),
+                                             ("thread", lambda: self.room(THREAD_MEMBER), ("terminal-1", "thread-tab")),
+                                             ("terminal", lambda: orca_tab.asker("", TERM), (TERM,)),
+                                             ("terminal beside a chat", lambda: orca_tab.asker("", TERM),
+                                              (orca_tab.TAB + "chat-b", TERM))):
+                    with self.subTest(name):
+                        watch = self.watch(*active, places=places())
+                        self.show(*active)  # Written again, as a late write would be.
+                        self.assertIsNone(self.run_for(watch, 10))
+
+    def test_a_room_not_known_is_never_elsewhere_in_orca(self):
+        """The room can't be found: another tab is not surely elsewhere, so seeing the member's own chat later does
+        not close; after another app, it does."""
+        for windows in (True, False):
+            with self.way(windows):
+                Path(self.folder, "orchestration.db").unlink(missing_ok=True)
+                places = orca_tab.asker(MEMBER, folder=self.folder)
+                self.assertIn(orca_tab.NOT_KNOWN, places)
+                watch = self.watch("terminal-1", places=places)
+                self.show("room-tab")
+                self.assertIsNone(self.run_for(watch, 3))
+                self.show(orca_tab.TAB + MEMBER)
+                self.assertIsNone(self.run_for(watch, 5))
+                self.front = False
+                self.assertIsNone(self.run_for(watch, 3))
+                self.front = True
+                self.assertIsNotNone(self.run_for(watch, 15))
+
+    def test_a_chat_or_terminal_of_the_floating_panel_never_closes(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for places in (orca_tab.asker(FLOAT_CHAT), orca_tab.asker("", FLOAT_TERM)):
+                    with self.subTest(places=places):
+                        watch = self.watch(orca_tab.TAB + "chat-b", places=places)
+                        self.front = False
+                        self.assertIsNone(self.run_for(watch, 3))
+                        self.front = True
+                        self.show(orca_tab.TAB + "chat-a")
+                        self.assertIsNone(self.run_for(watch, 5))
 
 class FakeWindow:
     """Stands in for the popup window process: shows nothing and ends by itself after `life` seconds."""
@@ -810,12 +979,14 @@ class PopupTests(unittest.TestCase):
         self.away_until = None  # Until then another app is in front: the user comes back to Orca with the popup open.
         self.config = ask_config.default_values() | {"ATTACH_DIR": str(self.base / "attach"), "WAIT_SEC": 30}
         self.opened = []
+        self.handles, self.shown_terminals = {}, []  # `orca terminal show`: each handle's tab id, and the handles asked.
         for target, name, value in (
             (ask_config, "LIVE", self.base / "live"), (ask_config, "HISTORY", self.base / "history"),
             (ask_config, "LAST_CALL", self.base / "lastcall"), (ask_popup, "LOG", str(self.log)),
             (ask_popup.lifecycle, "inactive", lambda: False), (ask_popup, "idle_sec", lambda: 0),
             (ask_popup, "front_exe", self.front_now), (ask_popup, "away_supported", lambda: False),
             (ask_popup, "open_chat", lambda *args: self.opened.append(args) or ""),
+            (ask_popup, "terminal_tab", lambda handle: self.shown_terminals.append(handle) or self.handles.get(handle, "")),
             (ask_config, "load", lambda: (self.config, None)),
         ):
             p = patch.object(target, name, value)
@@ -825,6 +996,7 @@ class PopupTests(unittest.TestCase):
         env = patch.dict(os.environ, {"ORCA_USER_DATA_PATH": str(self.orca), "ORCA_AGENT_SESSION_ID": "chat-a"})
         env.start()
         self.addCleanup(env.stop)
+        os.environ.pop("ORCA_TAB_ID", None)  # Run inside an Orca terminal, the tests' own tab would count.
 
     def front_now(self):
         return self.elsewhere if self.away_until is not None and time.monotonic() < self.away_until else self.front
@@ -965,7 +1137,7 @@ class PopupTests(unittest.TestCase):
             # The settings window and its test popup run without a session or a list entry.
             spec = ask_popup.popup_spec(self.config, {"mode": "questions", "test": True, "questions": [
                 {"question": "Test?", "options": [{"label": "A"}]}]}, "Ask Me", "#ffd23f", away=False)
-            self.assertIsNone(ask_popup.run_ui({**spec, "chat_id": "chat-a"}))
+            self.assertIsNone(ask_popup.run_ui({**spec, "places": [["chat", "chat-a"]]}))
 
 
 class OtherChatTests(unittest.TestCase):
@@ -1102,6 +1274,469 @@ class OtherChatTests(unittest.TestCase):
         self.config["ORCA_OTHER_CHATS"] = False  # The switch is for Orca only.
         self.config["SKIP_FRONT"] = []
         self.assertEqual(self.shown(), [True] * 4)
+
+
+class RoomRecordTests(unittest.TestCase):
+    """Which room or thread a member chat is in, from orchestration.db (orca_tab.room_of), and what shows the one
+    that asked (orca_tab.asker)."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="orca_rooms_"))
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+
+    def test_a_member_of_the_room_or_of_a_thread(self):
+        make_rooms(self.folder)
+        self.assertEqual(orca_tab.room_of(MEMBER, self.folder), ROOM)
+        self.assertEqual(orca_tab.room_of(THREAD_MEMBER, self.folder), THREAD)
+        self.assertEqual(orca_tab.asker(MEMBER, folder=self.folder), {("chat", MEMBER), ("room", ROOM)})
+        self.assertEqual(orca_tab.asker("orca_session_id:" + THREAD_MEMBER, folder=self.folder),
+                         {("chat", THREAD_MEMBER), ("room", THREAD)})
+        with patch.dict(os.environ, {"ORCA_USER_DATA_PATH": str(self.folder)}):  # Orca's data folder by default.
+            self.assertEqual(orca_tab.asker(MEMBER), {("chat", MEMBER), ("room", ROOM)})
+
+    def test_a_chat_a_terminal_or_neither(self):
+        with patch.object(orca_tab, "room_of", side_effect=AssertionError("read")):  # Only a room member reads.
+            self.assertEqual(orca_tab.asker("chat-a"), {("chat", "chat-a")})
+            self.assertEqual(orca_tab.asker("chat-a", TERM), {("chat", "chat-a")})  # The chat comes first.
+            self.assertEqual(orca_tab.asker("", TERM), {("terminal", TERM)})
+            self.assertEqual(orca_tab.asker("orca_session_id:", TERM), {("terminal", TERM)})
+            for chat, tab_id in (("", ""), (None, None), ("", 7), (7, "")):
+                with self.subTest(chat=chat, tab=tab_id):
+                    self.assertEqual(orca_tab.asker(chat, tab_id), frozenset())
+
+    def test_no_room_record_is_not_known(self):
+        db = Path(self.folder, "orchestration.db")
+
+        def no_table():
+            connection = sqlite3.connect(db)
+            connection.execute("CREATE TABLE other (id TEXT)")  # An older Orca.
+            connection.commit()
+            connection.close()
+        room = ROOMS[0]
+        cases = {
+            "no file": lambda: None,
+            "no table": no_table,
+            "not a database": lambda: db.write_bytes(b"not sqlite at all" * 100),
+            "a record that is not JSON": lambda: make_rooms(self.folder, raw=["{oops", json.dumps(ROOMS[1])]),
+            "a record nested too deep": lambda: make_rooms(self.folder, raw=["[" * 100000]),
+            "a record that is a list": lambda: make_rooms(self.folder, raw=[json.dumps(ROOMS)]),
+            "no room id": lambda: make_rooms(self.folder, [{**room, "id": 7}]),
+            "members not a list": lambda: make_rooms(self.folder, [{**room, "members": {"a": MEMBER}}]),
+            "no members": lambda: make_rooms(self.folder, [{k: v for k, v in room.items() if k != "members"}]),
+            "a member not an object": lambda: make_rooms(self.folder, [{**room, "members": [MEMBER]}]),
+            "threads not a list": lambda: make_rooms(self.folder, [{**room, "threads": {THREAD: []}}]),
+            "a thread not an object": lambda: make_rooms(self.folder, [{**room, "threads": [THREAD]}]),
+            "a thread's members not a list": lambda: make_rooms(self.folder, [{**room, "threads": [
+                {"id": THREAD, "members": MEMBER}]}]),
+            "the chat in no room": lambda: make_rooms(self.folder, [ROOMS[1]]),
+            "the chat in two rooms": lambda: make_rooms(self.folder, [room, {**ROOMS[1], "members": [{"sessionId": MEMBER}]}]),
+            "the chat in the room and a thread": lambda: make_rooms(self.folder, [{**room, "threads": [
+                {"id": THREAD, "members": [{"sessionId": MEMBER}]}]}]),
+            "the chat twice in the room": lambda: make_rooms(self.folder, [{**room, "members": [{"sessionId": MEMBER}] * 2}]),
+        }
+        for name, make in cases.items():
+            with self.subTest(name):
+                db.unlink(missing_ok=True)
+                make()
+                self.assertIsNone(orca_tab.room_of(MEMBER, self.folder))
+                self.assertEqual(orca_tab.asker(MEMBER, folder=self.folder), {("chat", MEMBER), orca_tab.NOT_KNOWN})
+        self.assertIsNone(orca_tab.room_of(MEMBER, "bad\0folder"))
+
+    def test_orca_writing_does_not_stop_the_read(self):
+        db = make_rooms(self.folder, wal=True)
+        orca = sqlite3.connect(db, timeout=0, isolation_level=None)  # Orca keeps its file open in WAL mode.
+        try:
+            orca.execute("BEGIN IMMEDIATE")  # Orca is in the middle of a write.
+            orca.execute("UPDATE bot_groups SET record = record")
+            self.assertEqual(orca_tab.room_of(MEMBER, self.folder), ROOM)
+            orca.execute("COMMIT")
+            orca.execute("BEGIN IMMEDIATE")  # Would fail at once if the read had left a lock behind.
+            orca.execute("COMMIT")
+        finally:
+            orca.close()
+
+    def test_a_locked_file_is_not_known_at_once(self):
+        db = make_rooms(self.folder)
+        orca = sqlite3.connect(db, timeout=0, isolation_level=None)
+        try:
+            orca.execute("BEGIN EXCLUSIVE")
+            started = time.monotonic()
+            self.assertIsNone(orca_tab.room_of(MEMBER, self.folder))
+            self.assertLess(time.monotonic() - started, 2)  # Waits at most about 0.25 s.
+            orca.execute("ROLLBACK")
+        finally:
+            orca.close()
+        self.assertEqual(orca_tab.room_of(MEMBER, self.folder), ROOM)
+
+
+class FloatingTests(unittest.TestCase):
+    """A chat or a terminal that is a tab of the floating panel may be open over any screen: not known."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="orca_floating_"))
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+
+    def test_the_floating_panel_is_not_known(self):
+        make_record(self.folder, "chat-b")
+        self.assertIsNone(orca_tab.on_screen(orca_tab.asker(FLOAT_CHAT), self.folder))
+        self.assertIsNone(orca_tab.on_screen(orca_tab.asker("", FLOAT_TERM), self.folder))
+        self.assertIs(orca_tab.on_screen(CHAT_A, self.folder), False)  # Not in the panel: as before.
+        self.assertIs(orca_tab.on_screen(orca_tab.asker("", TERM), self.folder), False)
+        self.assertIs(orca_tab.on_screen(orca_tab.asker("chat-b"), self.folder), True)
+
+    def test_a_floating_panel_of_another_shape_is_not_known(self):
+        for tabs in ("changed", {"id": FLOAT_TERM}, 7):
+            with self.subTest(tabs=tabs):
+                make_record(self.folder, "chat-b", parts={key("unifiedTabs", orca_tab.FLOATING): tabs})
+                self.assertIsNone(orca_tab.on_screen(CHAT_A, self.folder))
+                self.assertIsNone(orca_tab.on_screen(orca_tab.asker("", TERM), self.folder))
+        with self.subTest("no floating panel"):
+            make_record(self.folder, "chat-b", parts={key("unifiedTabs", orca_tab.FLOATING): None})
+            self.assertIs(orca_tab.on_screen(CHAT_A, self.folder), False)
+        with self.subTest("tabs of another shape in it"):
+            make_record(self.folder, "chat-b", parts={key("unifiedTabs", orca_tab.FLOATING): [
+                7, None, ["x"], {"id": ["x"], "entityId": {"a": 1}}, *FLOATING_TABS]})
+            self.assertIs(orca_tab.on_screen(CHAT_A, self.folder), False)
+            self.assertIsNone(orca_tab.on_screen(orca_tab.asker(FLOAT_CHAT), self.folder))
+        with self.subTest("not JSON"):
+            db = make_record(self.folder, "chat-b")
+            with sqlite3.connect(db) as connection:
+                connection.execute("UPDATE profile_state_document_parts SET payload = '{' WHERE part_key = ?",
+                                   (key("unifiedTabs", orca_tab.FLOATING),))
+            connection.close()
+            self.assertIsNone(orca_tab.on_screen(CHAT_A, self.folder))
+            self.assertEqual(orca_tab.open_chat(db), "chat-b")  # The rest is still read.
+
+
+class TerminalTabTests(unittest.TestCase):
+    """The tab id of the terminal the worker names by its handle: one `orca terminal show`, faked here."""
+
+    def setUp(self):
+        self.calls = []
+        self.base = Path(tempfile.mkdtemp(prefix="terminal_tab_"))
+        self.addCleanup(shutil.rmtree, self.base, ignore_errors=True)
+        for target, name, value in ((ask_popup, "mode", "ask"), (ask_popup, "LOG", str(self.base / "log.txt"))):
+            p = patch.object(target, name, value, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        env = patch.dict(os.environ, {"ORCA_CLI_COMMAND": "fake-orca", "ORCA_TAB_ID": TERM2})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def tab_for(self, result=None, code=0, stdout=None, error=None):
+        def run(args, **kwargs):
+            self.calls.append((args, kwargs))
+            if error:
+                raise error
+            out = json.dumps(result).encode() if stdout is None else stdout
+            return ask_popup.subprocess.CompletedProcess(args, code, out, b"")
+        with patch.object(ask_popup.subprocess, "run", run):
+            return ask_popup.terminal_tab("term_1")
+
+    def test_the_tab_id_from_orca(self):
+        self.assertEqual(self.tab_for({"ok": True, "result": {"tabId": TERM, "terminal": "term_1"}}), TERM)
+        (args, kwargs), = self.calls
+        self.assertEqual(args, ["fake-orca", "terminal", "show", "--terminal", "term_1", "--json"])  # open_chat's CLI.
+        self.assertEqual(kwargs["timeout"], 5)
+
+    def test_anything_else_is_not_known(self):
+        for name, given in (("refused", {"result": {"ok": False, "error": {"message": "no"}}}),
+                            ("failed", {"result": {"ok": True, "result": {"tabId": TERM}}, "code": 1}),
+                            ("no tabId", {"result": {"ok": True, "result": {"terminal": "term_1"}}}),
+                            ("tabId not text", {"result": {"ok": True, "result": {"tabId": 7}}}),
+                            ("no result", {"result": {"ok": True}}),
+                            ("result not an object", {"result": {"ok": True, "result": ["x"]}}),
+                            ("not an object", {"result": [TERM]}),
+                            ("not JSON", {"stdout": b"\xff not json"}),
+                            ("timed out", {"error": ask_popup.subprocess.TimeoutExpired("fake-orca", 5)}),
+                            ("no CLI", {"error": FileNotFoundError("fake-orca")})):
+            with self.subTest(name):
+                self.assertEqual(self.tab_for(**given), "")  # Never the popup's own ORCA_TAB_ID.
+
+
+class PlaceTests(unittest.TestCase):
+    """Orca in front, the switch on: a question from a group room's member or from an agent in a terminal pops up when
+    what shows it (its room or thread tab, its own chat, its terminal tab) is surely not on screen, as a chat's does,
+    and stays when it is on screen or that can't be known. Each test asks each kind: a Claude Code question, a reply
+    that ends in a question, another agent's and OpenCode's."""
+    setUp, hook, front_now = PopupTests.setUp, PopupTests.hook, PopupTests.front_now
+    KINDS = OtherChatTests.KINDS
+
+    def screen(self, *active, rooms=True, in_use="group-1", workspace=BOT, layout=None):
+        """A record whose groups show these tabs (one group each, all on screen unless a layout is given), and
+        orchestration.db."""
+        make_record(self.orca, "chat-b", workspace=workspace, parts={
+            **({key("tabGroupLayouts", workspace): layout} if layout is not None else {}),
+            key("activeGroupIdByWorktree", workspace): in_use,
+            key("tabGroups", workspace): [{"id": f"group-{n}", "activeTabId": tab_id} for n, tab_id in enumerate(active, 1)],
+            key("unifiedTabs", workspace): [tab("chat-a"), tab("chat-b"), tab(MEMBER), tab(THREAD_MEMBER),
+                                            *OtherChatTests.NOT_CHATS, *PLACE_TABS,
+                                            {"id": "settings-1", "entityId": "x", "contentType": "settings"}]})
+        if rooms:
+            make_rooms(self.orca)
+
+    def appears(self, mode, data, env):
+        started = []
+
+        class Window(FakeWindow):
+            life = 0.2
+
+            def __init__(window, *args, **kwargs):
+                started.append(1)
+                FakeWindow.__init__(window, *args, **kwargs)
+        with patch.dict(os.environ, env):
+            if "ORCA_TAB_ID" not in env:
+                os.environ.pop("ORCA_TAB_ID", None)
+            self.assertEqual(self.hook(mode, data, Window)[0], 0)
+        return bool(started)
+
+    def shown(self, chat):
+        """A question from this chat, of each kind."""
+        return [self.appears(mode, {**data, "chat": chat} if mode == "ask" else data, {"ORCA_AGENT_SESSION_ID": chat})
+                for mode, data in self.KINDS]
+
+    def terminal(self, tab_id, handle=None, own_env=None):
+        """A question from an agent in the terminal with this tab id, of each kind: Claude Code's hooks by their
+        ORCA_TAB_ID, the worker's by the terminal's handle (`orca terminal show` gives handle, or tab_id), OpenCode by
+        the tab it passes. own_env: the popup's own ORCA_TAB_ID in "ask", which is never the terminal's."""
+        self.handles = {"term_1": tab_id if handle is None else handle}
+        result = []
+        for mode, data in self.KINDS:
+            if mode == "ask":
+                data = {**data, "chat": "", **({"tab": tab_id} if data["agent"] == "OpenCode" else {"terminal": "term_1"})}
+                env = {"ORCA_AGENT_SESSION_ID": ""} | ({"ORCA_TAB_ID": own_env} if own_env else {})
+            else:
+                env = {"ORCA_AGENT_SESSION_ID": ""} | ({"ORCA_TAB_ID": tab_id} if tab_id else {})
+            result.append(self.appears(mode, data, env))
+        return result
+
+    def test_a_room_member_with_its_room_on_screen_stays(self):
+        for active, in_use in ((("room-tab",), "group-1"), (("terminal-1", "room-tab"), "group-1"),
+                               (("room-tab", "editor-1"), "group-2"), (("room-tab", "settings-1"), "group-1")):
+            with self.subTest(active=active, in_use=in_use):
+                self.screen(*active, in_use=in_use)
+                self.assertEqual(self.shown(MEMBER), [False] * 4)
+
+    def test_a_room_member_with_its_room_not_on_screen_pops_up(self):
+        for active in (("terminal-1",), ("editor-1",), ("browser-1",), (TERM,), ("other-room-tab",), ("thread-tab",),
+                       (orca_tab.TAB + "chat-b",), ("thread-tab", "other-room-tab")):
+            with self.subTest(active=active):
+                self.screen(*active)
+                self.assertEqual(self.shown(MEMBER), [True] * 4)
+
+    def test_a_thread_member_with_its_thread_on_screen_stays(self):
+        for active in (("thread-tab",), ("room-tab", "thread-tab")):
+            with self.subTest(active=active):
+                self.screen(*active)
+                self.assertEqual(self.shown(THREAD_MEMBER), [False] * 4)
+
+    def test_a_thread_member_with_its_thread_not_on_screen_pops_up(self):
+        for active in (("room-tab",), ("other-thread-tab",), ("terminal-1",), (orca_tab.TAB + "chat-b",),
+                       ("room-tab", "other-thread-tab")):
+            with self.subTest(active=active):
+                self.screen(*active)
+                self.assertEqual(self.shown(THREAD_MEMBER), [True] * 4)
+
+    def test_a_room_member_whose_own_chat_is_on_screen_stays(self):
+        for member in (MEMBER, THREAD_MEMBER):
+            for rooms in (True, False):
+                for active in ((orca_tab.TAB + member,), ("terminal-1", orca_tab.TAB + member)):
+                    with self.subTest(member=member, rooms=rooms, active=active):
+                        self.screen(*active, rooms=rooms)
+                        self.assertEqual(self.shown(member), [False] * 4)
+
+    def test_a_room_member_with_no_room_record_stays(self):
+        db = Path(self.orca, "orchestration.db")
+
+        def no_table():
+            connection = sqlite3.connect(db)
+            connection.execute("CREATE TABLE other (id TEXT)")
+            connection.commit()
+            connection.close()
+        for name, make in (("no file", lambda: None), ("no table", no_table),
+                           ("another shape", lambda: make_rooms(self.orca, [{**ROOMS[0], "members": "x"}])),
+                           ("not in it", lambda: make_rooms(self.orca, [ROOMS[1]])),
+                           ("in two", lambda: make_rooms(self.orca, [ROOMS[0], {**ROOMS[1], "members": [
+                               {"sessionId": MEMBER}]}]))):
+            with self.subTest(name):
+                self.screen("terminal-1", rooms=False)
+                db.unlink(missing_ok=True)
+                make()
+                self.assertEqual(self.shown(MEMBER), [False] * 4)
+        with self.subTest("locked"):
+            self.screen("terminal-1")
+            orca = sqlite3.connect(db, timeout=0, isolation_level=None)
+            try:
+                orca.execute("BEGIN EXCLUSIVE")
+                self.assertEqual(self.shown(MEMBER), [False] * 4)
+                orca.execute("ROLLBACK")
+            finally:
+                orca.close()
+
+    def test_a_terminal_on_screen_stays(self):
+        for active, in_use in (((TERM,), "group-1"), ((orca_tab.TAB + "chat-b", TERM), "group-1"),
+                               ((TERM, "settings-1"), "group-1")):
+            with self.subTest(active=active):
+                self.screen(*active, in_use=in_use)
+                self.assertEqual(self.terminal(TERM), [False] * 4)
+
+    def test_a_terminal_not_on_screen_pops_up(self):
+        for active in ((TERM2,), ("terminal-1",), (orca_tab.TAB + "chat-b",), ("room-tab",), ("editor-1", TERM2)):
+            with self.subTest(active=active):
+                self.screen(*active)
+                self.assertEqual(self.terminal(TERM), [True] * 4)
+        with self.subTest("another workspace"):
+            self.screen(orca_tab.TAB + "chat-b", workspace=REPO)
+            self.assertEqual(self.terminal(TERM), [True] * 4)
+
+    def test_a_terminal_not_known_stays(self):
+        self.screen(TERM2)
+        self.assertEqual(self.terminal("", handle=""), [False] * 4)  # No ORCA_TAB_ID, `orca terminal show` failed.
+        self.handles = {}
+        for mode, data in self.KINDS:
+            if mode == "ask":
+                with self.subTest(agent=data["agent"]):  # An OpenCode server for several terminals passes no tab.
+                    self.assertFalse(self.appears(mode, {**data, "chat": "", "tab": ""}, {"ORCA_AGENT_SESSION_ID": ""}))
+
+    def test_ask_never_takes_the_popups_own_terminal_tab(self):
+        self.screen(TERM)
+        self.assertEqual(self.terminal(TERM, own_env=TERM2), [False] * 4)
+        self.screen(TERM2)
+        self.assertEqual(self.terminal("", handle="", own_env=TERM)[2:], [False] * 2)
+        for mode, data in self.KINDS[2:]:
+            with self.subTest(agent=data["agent"]):
+                self.assertFalse(self.appears(mode, {**data, "chat": ""}, {"ORCA_AGENT_SESSION_ID": "", "ORCA_TAB_ID": TERM}))
+
+    def test_orca_terminal_show_runs_once_for_each_popup(self):
+        self.screen(TERM2)
+        self.shown_terminals.clear()
+        self.assertEqual(self.terminal(TERM), [True] * 4)
+        self.assertEqual(self.shown_terminals, ["term_1"])  # Only the worker's question gives a handle.
+        self.screen("terminal-1")
+        self.shown_terminals.clear()
+        self.assertEqual(self.terminal("tab-x", handle=TERM)[2], True)  # The handle's tab, not the OpenCode one.
+        self.assertEqual(self.shown_terminals, ["term_1"])
+        self.screen(TERM)
+        self.assertEqual(self.appears("ask", {**PopupTests.OTHER, "chat": "chat-b", "terminal": "term_1"},
+                                      {"ORCA_AGENT_SESSION_ID": ""}), True)  # A chat id comes first: chat-b isn't shown.
+        self.assertEqual(self.shown_terminals, ["term_1"])
+
+    def test_the_floating_panel_stays(self):
+        self.screen(orca_tab.TAB + "chat-b", "terminal-1")
+        self.assertEqual(self.shown(FLOAT_CHAT), [False] * 4)
+        self.assertEqual(self.terminal(FLOAT_TERM), [False] * 4)
+        self.assertEqual(self.shown("chat-a"), [True] * 4)  # Not in the panel.
+
+    def test_a_record_not_known_stays(self):
+        for active in (("settings-1",), ("terminal-1", "settings-1"), ("terminal-9",)):
+            with self.subTest(active=active):
+                self.screen(*active)
+                self.assertEqual(self.shown(MEMBER), [False] * 4)
+                self.assertEqual(self.terminal(TERM), [False] * 4)
+        with self.subTest("a record that can't be read"):
+            Path(self.orca, "profiles", "default", "profile-state.db").write_bytes(b"not a database")
+            self.assertEqual(self.shown(MEMBER), [False] * 4)
+            self.assertEqual(self.terminal(TERM), [False] * 4)
+        with self.subTest("a layout not known"):
+            Path(self.orca, "profiles", "default", "profile-state.db").unlink()
+            self.screen("terminal-1", "editor-1", layout=["group-1"])
+            self.assertEqual(self.shown(MEMBER), [False] * 4)
+            self.assertEqual(self.terminal(TERM), [False] * 4)
+
+    def test_the_switch_off_keeps_rooms_and_terminals_in_orca(self):
+        self.config["ORCA_OTHER_CHATS"] = False
+        self.screen("editor-1")
+        with patch.object(orca_tab, "room_of", side_effect=AssertionError("read")):
+            self.assertEqual(self.shown(MEMBER), [False] * 4)
+            self.assertEqual(self.terminal(TERM), [False] * 4)
+        self.assertEqual(self.shown_terminals, [])  # Nothing is asked for a popup that stays.
+
+    def test_another_app_in_front_is_as_before(self):
+        self.front = self.elsewhere
+        self.screen("room-tab", TERM)
+        self.assertEqual(self.shown(MEMBER), [True] * 4)  # Not on the list.
+        self.assertEqual(self.terminal(TERM), [True] * 4)
+        self.config["SKIP_FRONT"] = [self.front]
+        self.assertEqual(self.shown(MEMBER), [False] * 4)
+        self.assertEqual(self.terminal(TERM), [False] * 4)
+
+    def test_reads_for_the_choice(self):
+        """Deciding reads orchestration.db once for a room member, the profile's record once and the front window
+        once, as for a chat."""
+        self.screen("terminal-1")
+        reads = {"room": 0, "record": 0, "front": 0}
+        real_room, real_session, real_front = orca_tab.room_of, orca_tab.session, self.front_now
+
+        def count(name, real):
+            def counted(*args, **kwargs):
+                reads[name] += 1
+                return real(*args, **kwargs)
+            return counted
+        costs = []
+        with patch.object(orca_tab, "room_of", count("room", real_room)), \
+                patch.object(orca_tab, "session", count("record", real_session)), \
+                patch.object(ask_popup, "front_exe", count("front", real_front)), \
+                patch.object(ask_popup, "run_ui", lambda spec, session=None, live_id=None: costs.append(spec["places"])):
+            for chat in ("chat-a", MEMBER):
+                for mode, data in self.KINDS:
+                    with self.subTest(chat=chat, mode=mode):
+                        reads.update(room=0, record=0, front=0)
+                        self.appears(mode, {**data, "chat": chat} if mode == "ask" else data, {"ORCA_AGENT_SESSION_ID": chat})
+                        self.assertEqual(reads, {"room": int(chat == MEMBER), "record": 1, "front": 1})
+        self.assertEqual(costs[0], [["chat", "chat-a"]])
+        self.assertEqual(costs[-1], [["chat", MEMBER], ["room", ROOM]])
+
+
+class PlacePopupTests(unittest.TestCase):
+    """The whole popup from a room member or a terminal: it closes when the user comes back to its room, thread or
+    terminal, unless an answer was started in it; orchestration.db is read once for it."""
+    setUp, hook, front_now = PopupTests.setUp, PopupTests.hook, PopupTests.front_now
+    closed_here, assert_closed_without_answer, assert_stays = (
+        PopupTests.closed_here, PopupTests.assert_closed_without_answer, PopupTests.assert_stays)
+
+    def test_a_room_question_closes_on_its_room_or_thread(self):
+        make_rooms(self.orca)
+        reads = []
+        real = orca_tab.room_of
+        for member, target in ((MEMBER, "room-tab"), (THREAD_MEMBER, "thread-tab")):
+            with self.subTest(member=member), patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": member}), \
+                    patch.object(orca_tab, "room_of", lambda *args: reads.append(args) or real(*args)):
+                screen_record(self.orca, target)
+                reads.clear()
+                self.assert_closed_without_answer(self.hook("pre", PopupTests.PRE, come_back=True))
+                self.assertEqual(len(reads), 1)
+                self.log.unlink()
+
+    def test_a_terminal_question_closes_on_its_terminal(self):
+        screen_record(self.orca, TERM)
+        with patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": "", "ORCA_TAB_ID": TERM}):
+            self.assert_closed_without_answer(self.hook("pre", PopupTests.PRE, come_back=True))
+        self.log.unlink()
+        self.handles = {"term_1": TERM}
+        with patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": ""}):
+            self.assert_closed_without_answer(self.hook("ask", {**PopupTests.OTHER, "chat": "", "terminal": "term_1"},
+                                                        come_back=True))
+        self.assertEqual(self.shown_terminals, ["term_1"])  # Once, not while watching.
+
+    def test_another_thread_does_not_close(self):
+        make_rooms(self.orca)
+        screen_record(self.orca, "other-thread-tab")
+        with patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": THREAD_MEMBER}):
+            self.assert_stays("pre", PopupTests.PRE, come_back=True)
+
+    def test_started_answer_does_not_close(self):
+        make_rooms(self.orca)
+        screen_record(self.orca, "room-tab")
+        for marker in ("typing", "hold"):
+            with self.subTest(marker=marker), patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": MEMBER}):
+                sid = "s-" + uuid4().hex
+                original = ShortWindow.__init__
+
+                def start(window, *args, **kwargs):
+                    original(window, *args, **kwargs)
+                    live.path(sid, marker).write_text("1", encoding="utf-8")
+                with patch.object(ShortWindow, "__init__", start):
+                    self.assert_stays("pre", {**PopupTests.PRE, "session_id": sid}, come_back=True)
 
 
 if __name__ == "__main__":

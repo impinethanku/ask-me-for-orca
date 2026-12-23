@@ -1,4 +1,5 @@
-"""Is the chat that asked the one open in Orca right now? Read from Orca's own record of its tabs.
+"""Is the place that asked (a chat, a group room, a terminal) on screen in Orca right now? Read from Orca's own record
+of its tabs.
 
 Orca writes what each profile shows into <Orca data folder>/profiles/<profile>/profile-state.db (SQLite), table
 profile_state_document_parts, rows with domain 'workspaceSession' whose part_key is a JSON array:
@@ -8,9 +9,17 @@ profile_state_document_parts, rows with domain 'workspaceSession' whose part_key
   ["unifiedTabs", <workspace>]                   the tabs, each with id, entityId (the chat) and contentType
   ["tabGroupLayouts", <workspace>]               how the groups are laid out: {type: "split", first, second} nodes
                                                  down to nodes with a groupId, one for each group shown
-A chat's tab is "structured-agent-session-<chat id>". The older table profile_state_documents keeps a stale copy and
-is never read. This is Orca's inner format and may change: anything missing or unreadable means "not known", and the
-popup stays as it was. The file is opened read-only for one short read at a time, so Orca's writes are not held up.
+A chat's tab is "structured-agent-session-<chat id>". A group room's tab has contentType "room" and the room's or one
+of its threads' id as entityId; it shows only the member chats of that room or that thread. A terminal's tab has
+contentType "terminal" and the tab id (ORCA_TAB_ID in the terminal) as id. The floating terminal panel's tabs are under
+the workspace "global-floating-terminal", which is shown over any screen: whether it is open is not in the record.
+The older table profile_state_documents keeps a stale copy and is never read.
+
+Which room a member chat ("bot-group-member-<uuid>") is in comes from <Orca data folder>/orchestration.db, table
+bot_groups(id, record): record is JSON with id, members[].sessionId and threads[].id, threads[].members[].sessionId.
+
+This is Orca's inner format and may change: anything missing or unreadable means "not known", and the popup stays as
+it was. The file is opened read-only for one short read at a time, so Orca's writes are not held up.
 """
 
 import json
@@ -22,7 +31,9 @@ import time
 import lifecycle
 
 TAB = "structured-agent-session-"
-GROUP_CHAT = "bot-group-member-"  # A bot's group room: its open tab has another id, so it is never matched.
+GROUP_CHAT = "bot-group-member-"  # A member chat of a bot's group room: the room's tab shows it too.
+FLOATING = "global-floating-terminal"  # The floating terminal panel's workspace.
+NOT_KNOWN = ("not known", "")  # In a set of places: something else, not known what, may show the one that asked.
 CHECK_SEC = 0.25  # How often the cheap checks run: the records' times and sizes, and on Windows the front window.
 READ_GAP_SEC = 0.5  # Least time between reads while Orca keeps writing: a read of a real record takes about 10 ms.
 DWELL_SEC = 0.5  # How long the chat has to stay open, with Orca in front, before the popup closes.
@@ -82,8 +93,8 @@ UNREADABLE = object()
 
 
 def session(db):
-    """(the group in use, the groups, the tabs, the layout) of the workspace shown now, or None when that can't be read.
-    The layout is None when Orca wrote none."""
+    """(the group in use, the groups, the tabs, the layout, the floating panel's tabs) of the workspace shown now, or
+    None when that can't be read. The layout and the floating panel's tabs are None when Orca wrote none."""
     try:
         import sqlite3
     except ImportError:
@@ -127,6 +138,10 @@ def session(db):
                 layout = part("tabGroupLayouts", workspace)
             except (ValueError, UnicodeDecodeError, TypeError, RecursionError):
                 layout = UNREADABLE  # Only the groups on screen are then not known: the open tab still is.
+            try:
+                floating = part("unifiedTabs", FLOATING)
+            except (ValueError, UnicodeDecodeError, TypeError, RecursionError):
+                floating = UNREADABLE
         finally:
             connection.execute("ROLLBACK")
     except (OSError, ValueError, UnicodeDecodeError, TypeError, RecursionError, sqlite3.Error):
@@ -136,7 +151,7 @@ def session(db):
             connection.close()
     if not isinstance(group_id, str) or not isinstance(groups, list) or not isinstance(tabs, list):
         return None
-    return group_id, groups, tabs, layout
+    return group_id, groups, tabs, layout, floating
 
 
 def open_chat(db):
@@ -147,22 +162,41 @@ def open_chat(db):
 
 def active_chat(found):
     """open_chat from what session() read."""
+    place = active_place(found)
+    return place[1] if place and place[0] == "chat" else ""
+
+
+def active_place(found):
+    """The place the tab open now in the group in use shows, from what session() read: ("chat", chat id),
+    ("room", room or thread id) or ("terminal", tab id). None when it is none of these or can't be known."""
     if found is None:
-        return ""
-    group_id, groups, tabs, _ = found
+        return None
+    group_id, groups, tabs = found[:3]
     group = [g for g in groups if isinstance(g, dict) and g.get("id") == group_id]
     tab_id = group[0].get("activeTabId") if len(group) == 1 else None
-    if not isinstance(tab_id, str) or not tab_id.startswith(TAB):
-        return ""
-    chat = tab_id[len(TAB):]
-    # The tab list has to say the same: that tab is a chat, and this chat.
+    if not isinstance(tab_id, str):
+        return None
     tab = [t for t in tabs if isinstance(t, dict) and t.get("id") == tab_id]
-    if len(tab) != 1 or tab[0].get("entityId") != chat or tab[0].get("contentType") != "agent-session":
-        return ""
-    return chat
+    if len(tab) != 1:
+        return None
+    return place_of(tab_id, tab[0]) or None
 
 
-NOT_CHATS = ("room", "terminal", "browser", "editor")  # The tab kinds seen in Orca's record that are surely not a chat.
+def place_of(tab_id, tab):
+    """The place a tab shows: ("chat", ...), ("room", ...) or ("terminal", ...); () for a tab that surely shows none
+    (a file, a browser); None when that can't be known."""
+    kind, entity = tab.get("contentType"), tab.get("entityId")
+    if kind == "agent-session":
+        # The tab id and the tab list have to say the same chat.
+        return ("chat", entity) if isinstance(entity, str) and entity and tab_id == TAB + entity else None
+    if kind == "room":
+        return ("room", entity) if isinstance(entity, str) and entity else None
+    if kind == "terminal":
+        return ("terminal", tab_id) if tab_id else None
+    return () if kind in NOT_PLACES else None
+
+
+NOT_PLACES = ("browser", "editor")  # The tab kinds seen in Orca's record that surely show no chat, room or terminal.
 
 
 def shown_groups(group_ids, layout):
@@ -186,9 +220,10 @@ def shown_groups(group_ids, layout):
 
 
 def shown_chats(db):
-    """The chats on screen now in Orca, in every group of the workspace shown (a split screen has more than one), as a
-    set: empty when every tab on screen is surely not a chat (a terminal, a file). None when that can't be known: the
-    record can't be read or has another shape, a group on screen has no tab, or a tab is of a kind not known."""
+    """The places on screen now in Orca, in every group of the workspace shown (a split screen has more than one), as a
+    set of ("chat", chat id), ("room", room or thread id) and ("terminal", tab id): empty when every tab on screen
+    surely shows none of them (a file, a browser). None when that can't be known: the record can't be read or has
+    another shape, a group on screen has no tab, or a tab is of a kind not known."""
     return screen_chats(session(db))
 
 
@@ -196,7 +231,7 @@ def screen_chats(found):
     """shown_chats from what session() read."""
     if found is None:
         return None
-    group_id, groups, tabs, layout = found
+    group_id, groups, tabs, layout = found[:4]
     if not all(isinstance(g, dict) and isinstance(g.get("id"), str) for g in groups):
         return None
     ids = [g["id"] for g in groups]
@@ -205,7 +240,7 @@ def screen_chats(found):
     on_screen = shown_groups(ids, layout)
     if on_screen is None:
         return None
-    chats = set()
+    places = set()
     for group in groups:
         if group["id"] not in on_screen:
             continue
@@ -213,20 +248,89 @@ def screen_chats(found):
         tab = [t for t in tabs if isinstance(t, dict) and t.get("id") == tab_id] if isinstance(tab_id, str) else []
         if len(tab) != 1:
             return None
-        kind, chat = tab[0].get("contentType"), tab[0].get("entityId")
-        if kind == "agent-session":
-            if not isinstance(chat, str) or not chat or tab_id != TAB + chat:
-                return None
-            chats.add(chat)
-        elif kind not in NOT_CHATS:
+        place = place_of(tab_id, tab[0])
+        if place is None:
             return None
-    return chats
+        if place:
+            places.add(place)
+    return places
 
 
 def usable(chat):
-    """The chat id a popup can be matched by, or "" (no chat, such as an agent in a terminal, or a bot's group room)."""
-    chat = chat.removeprefix("orca_session_id:") if isinstance(chat, str) else ""
-    return "" if not chat or chat.startswith(GROUP_CHAT) else chat
+    """The chat id a popup can be matched by, or "" (no chat, such as an agent in a terminal)."""
+    return chat.removeprefix("orca_session_id:") if isinstance(chat, str) else ""
+
+
+def room_of(chat, folder=None):
+    """The id of the group room, or of the room's thread, whose member chat this is, from orchestration.db; None when
+    that can't be known: no file, no table (an older Orca), locked, a record of another shape, the chat in no room or
+    in more than one. One short read-only read; never raises."""
+    try:
+        import sqlite3
+        db = Path(folder or data_folder(), "orchestration.db")
+        if not db.is_file():
+            return None
+        connection = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.25, isolation_level=None)
+        try:
+            rows = connection.execute("SELECT record FROM bot_groups").fetchall()
+        finally:
+            connection.close()
+        found = []
+        for (record,) in rows:
+            group = parsed(record)
+            threads = group.get("threads", [])
+            if not isinstance(group.get("id"), str) or not isinstance(threads, list):
+                return None
+            for place, members in ((group["id"], group.get("members")),
+                                   *((thread.get("id"), thread.get("members")) for thread in threads)):
+                if not isinstance(place, str) or not place or not isinstance(members, list):
+                    return None
+                ids = [member.get("sessionId") for member in members]
+                found += [place] * ids.count(chat)
+        return found[0] if len(found) == 1 else None
+    except Exception:  # Any problem with the file, or a record of another shape (a list, a member not an object).
+        return None
+
+
+def asker(chat="", tab="", folder=None):
+    """What shows the one that asked, as a set of places as shown_chats gives them: its chat and, for a member of a
+    group room, the room's or the thread's tab (orchestration.db, read once); an agent in a terminal with no chat id,
+    its terminal tab. NOT_KNOWN in it: the room couldn't be found, so the chat is never surely off screen. Empty when
+    nothing in Orca shows it (an agent outside Orca)."""
+    chat = usable(chat)
+    if chat:
+        if not chat.startswith(GROUP_CHAT):
+            return frozenset({("chat", chat)})
+        room = room_of(chat, folder)
+        return frozenset({("chat", chat), ("room", room) if room else NOT_KNOWN})
+    return frozenset({("terminal", tab)}) if isinstance(tab, str) and tab else frozenset()
+
+
+def as_places(places):
+    """A set of places from a list of [kind, id] pairs (as a popup's spec keeps them) or a set; anything else is left
+    out."""
+    try:
+        return frozenset(tuple(p) for p in places if isinstance(p, (list, tuple)) and len(p) == 2
+                         and all(isinstance(part, str) for part in p))
+    except TypeError:
+        return frozenset()
+
+
+def floating(found, places):
+    """The chat or the terminal that asked is a tab of the floating panel, or that panel's tabs can't be read: it may
+    be open over any screen, and that isn't in the record."""
+    tabs = found[4]
+    if tabs is None:
+        return False
+    if not isinstance(tabs, list):
+        return any(kind in ("chat", "terminal") for kind, _ in places)
+    for tab in tabs:
+        ids = [tab.get(name) for name in ("id", "entityId")] if isinstance(tab, dict) else []
+        ids = [value for value in ids if isinstance(value, str) and value]
+        if any(("terminal", value) in places or ("chat", value) in places or
+               value.startswith(TAB) and ("chat", value[len(TAB):]) in places for value in ids):
+            return True
+    return False
 
 
 def shown_chat(folder=None):
@@ -242,36 +346,41 @@ def showing(chat, folder=None):
     return bool(chat) and shown_chat(folder) == chat
 
 
-def on_screen(chat, folder=None):
-    """Whether the chat is on screen now in the profile Orca uses, by the same rule the popup appears by (shown_chats):
-    True when any group shows it, False when it is surely in none, None when that can't be known. When the other
-    groups can't be known (shown_chats gives None), the group in use showing it is still True; not knowing is never
-    False. One read of the record for both."""
-    chat = usable(chat)
-    db = state_db(folder) if chat else None
+def on_screen(places, folder=None):
+    """Whether the one that asked is on screen now in the profile Orca uses, by the same rule the popup appears by:
+    places is what shows it (asker). True when any group shows one of them, False when surely none does, None when
+    that can't be known. When the other groups can't be known (shown_chats gives None), the group in use showing one
+    is still True; not knowing is never False. A chat or a terminal that is a tab of the floating panel is not known.
+    One read of the record for all of it."""
+    places = as_places(places)
+    shown = places - {NOT_KNOWN}
+    db = state_db(folder) if shown else None
     found = session(db) if db else None
-    if found is None:
+    if found is None or floating(found, shown):
         return None
-    chats = screen_chats(found)
-    if chats is not None:
-        return chat in chats
-    return True if active_chat(found) == chat else None
+    on = screen_chats(found)
+    if on is not None:
+        if on & shown:
+            return True
+        return None if NOT_KNOWN in places else False
+    return True if active_place(found) in shown else None
 
 
 class Watch:
-    """Says when the user has come back to the chat that asked: it is on screen in Orca, in any group of a split
-    screen (on_screen), and Orca is the front window, for DWELL_SEC, so passing through it on the way to another chat
-    doesn't count. Only coming back counts: the user has to have been seen elsewhere first, in another app or with
-    the chat surely not on screen in Orca (another chat, a terminal, a file). A chat already on screen when the
-    popup appeared doesn't close it, and "not known" (the front window or the record couldn't be read, a tab of a
-    kind not known) is not elsewhere. A popup can stay folded for hours,
-    so the record is read only when its files change (at most every READ_GAP_SEC) or, on Windows, when Orca comes to
-    the front; nothing is read on Windows while Orca is behind. On macOS and Linux the front window is asked while
-    the chat was found open, and while it is not until the user has been seen elsewhere: going to another app or back
+    """Says when the user has come back to the place that asked (a chat, a room, a terminal; "the chat" below): it is
+    on screen in Orca, in any group of a split screen (on_screen), and Orca is the front window, for DWELL_SEC, so
+    passing through it on the way to another chat doesn't count. Only coming back counts: the user has to have been
+    seen elsewhere first, in another app or with the chat surely not on screen in Orca (another chat, a terminal, a
+    file). A chat already on screen when the popup appeared doesn't close it, and "not known" (the front window or the
+    record couldn't be read, a tab of a kind not known) is not elsewhere. A popup can stay folded for hours, so the
+    record is read only when its files change (at most every READ_GAP_SEC) or, on Windows, when Orca comes to the
+    front; nothing is read on Windows while Orca is behind. On macOS and Linux the front window is asked while the
+    chat was found open, and while it is not until the user has been seen elsewhere: going to another app or back
     changes nothing in the record."""
 
-    def __init__(self, chat, in_front, folder=None):
-        self.chat, self.in_front, self.folder = usable(chat), in_front, folder
+    def __init__(self, places, in_front, folder=None):
+        """places: what shows the one that asked (asker), read once for the popup: the room of a chat doesn't change."""
+        self.places, self.in_front, self.folder = as_places(places), in_front, folder
         self.due = 0.0
         self.since = None
         self.away = None  # Since when the front window has been asked less often (macOS and Linux).
@@ -289,7 +398,7 @@ class Watch:
             return False
 
     def check(self, now):
-        if not self.chat:
+        if not self.places - {NOT_KNOWN}:
             return False
         now = time.monotonic() if now is None else now
         if now < self.due:
@@ -303,7 +412,7 @@ class Watch:
                 return self.behind(now, front)
         files = stamp(self.folder)
         if came or files != self.read and now - self.read_at >= READ_GAP_SEC:
-            seen = on_screen(self.chat, self.folder)
+            seen = on_screen(self.places, self.folder)
             was_open = self.open
             self.read, self.read_at, self.open = files, now, seen is True
             self.left = self.left or seen is False  # The chat is surely not on screen in Orca.
