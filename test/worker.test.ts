@@ -2088,6 +2088,28 @@ test('a PENDING written before profiles were noted is taken by any profile', { t
   }
 })
 
+// A PENDING of the right JSON but another shape is taken as one that can't be read: the start goes on, the log names it,
+// nothing in it reaches Orca, and the local file stands in for it as for a broken one, once, as it is then removed.
+for (const [what, file] of [
+  ['a profile that is a number', { values: { focusApp: 'Terminal' }, from: 'old', profile: 5 }],
+  ['a profile that is an object', { values: { focusApp: 'Terminal' }, from: 'old', profile: {} }],
+  ['values that are a string', { values: 'ko', from: 'old' }],
+  ['values that are a list', { values: ['ko'], from: 'old' }],
+  ['values that are a number', { values: 5, from: 'old' }]
+] as const) {
+  test(`a PENDING with ${what} does not fail the start and gives nothing of it`, { timeout: 60000 }, async () => {
+    await handing(file, () => ({}), async (worker, host, logs) => {
+      assert.equal(((await worker.request('state')) as any).problem, '')
+      const got = given(host)
+      assert.deepEqual([got.language, got.skipApps], ['ko', 'Code.exe']) // The local file's.
+      assert.notEqual(got.focusApp, 'Terminal')
+      assert.deepEqual(Object.keys(got).filter((key) => !(key in defaults)), [])
+      assert.ok(logs.some((line) => line.includes(pending) && line.includes('shape')), logs.join('\n'))
+      assert.equal(await exists(pending), false)
+    })
+  })
+}
+
 // Windows and macOS take a path in any case; a trailing separator names the same folder on every system.
 test("this profile's PENDING is taken although its path is written with a trailing separator or in another case", { timeout: 60000 }, async () => {
   const written = process.env.ORCA_USER_DATA_PATH + sep

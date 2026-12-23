@@ -477,6 +477,11 @@ const profileKey = (path) => {
   return process.platform === 'win32' || process.platform === 'darwin' ? key.toLowerCase() : key
 }
 
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+/** Whether a PENDING read as JSON has the shape it is written in: `values` an object, and `profile`, if there, a path or null. */
+const wellShaped = (found) => isObject(found) && isObject(found.values) &&
+  (!('profile' in found) || found.profile === null || typeof found.profile === 'string')
+
 const stops = []
 
 export default async function activate(orca) {
@@ -558,6 +563,10 @@ export default async function activate(orca) {
     } catch (error) {
       return standIn(error, false)
     }
+    // Of the right JSON but another shape (`values` not an object, or `profile` neither a path nor null), it is taken as
+    // one that can't be read, so nothing in it is given: values that are not settings would reach Orca as settings, and
+    // with a `profile` that names no profile, values that may be another profile's would be taken by this one.
+    if (found !== null && !wellShaped(found)) return standIn(new Error('it is not in the shape PENDING is written in'), false)
     await rm(STOOD_IN, { force: true }).catch(() => {}) // Read now: what it holds is given as it is.
     // APP is shared by every Orca profile: one written for another profile is left, neither given nor removed, for
     // that profile's next start. `profile` is null for Orca's default profile; a PENDING with no `profile` at all was
