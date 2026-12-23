@@ -84,7 +84,7 @@ Several folded popups line up without covering each other.
 
 ## When it stays closed
 
-- Orca is in front with the chat that asked open, or an app on your skip list is in front. While you're in Orca, a question from another chat still pops up; turn off **Show other chats' questions in Orca** and no questions pop up while you use Orca. Also while you're in Orca, a question from a bot group room, or one asked while Ask Me can't tell which chat is open, stays in Orca. While you use another app, a group room's question does pop up: you can answer its options in the popup, and a written question is only shown there, to answer in the room.
+- Orca is in front with the chat that asked open, or an app on your skip list is in front. While you're in Orca, a question from another chat still pops up, also while a terminal or a file is open; turn off **Show other chats' questions in Orca** and no questions pop up while you use Orca. Also while you're in Orca, a question from a bot group room or from an agent in a terminal, or one asked while Ask Me can't tell which chat is open, stays in Orca. On Linux under Wayland, Ask Me may not see that Orca is in front, so popups can open while you use Orca, even with that switch off. While you use another app, a group room's question does pop up: you can answer its options in the popup, and a written question is only shown there, to answer in the room.
 - The chat is in a folder you skip, or the question has a word you skip. Upper and lower case don't matter.
 - You switched popups off in the panel.
 
