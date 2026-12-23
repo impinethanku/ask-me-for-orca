@@ -1556,6 +1556,57 @@ test('a PENDING that cannot be written again while settings are given is logged 
   })
 })
 
+// Orca's settings could not be read once, when the start first reads them: the start goes on, and the next start gives
+// the values still in PENDING.
+test("Orca's settings that could not be read once while settings are handed over do not stop the start", { timeout: 60000 }, async () => {
+  let reads = 0
+  await handing(handedOver, (given) => ({
+    settings: {
+      ...given.settings,
+      get: async () => {
+        if (++reads === 1) throw new Error('made up for the test')
+        return given.settings.get()
+      }
+    }
+  }), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set'), [])
+    assert.equal(logs.filter((line) => line.includes('made up for the test')).length, 1, logs.join('\n'))
+    assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')).values, handedOver.values)
+    const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
+    const again = await mountWorker(main, { host: second })
+    try {
+      assert.equal(((await again.request('state')) as any).problem, '')
+      assert.deepEqual(given(second), handedOver.values)
+      assert.equal(await exists(pending), false)
+    } finally {
+      await again.deactivate()
+    }
+  })
+})
+
+// PENDING held (Windows) when it is to be removed, after Orca has every value: the start does not fail, and as the values
+// left PENDING one by one, the next start gives nothing again.
+test('a PENDING that cannot be removed once Orca has its settings does not fail the start and gives nothing again', { timeout: 60000 }, async () => {
+  const restore = refuseFs((call, to) => call === 'rm' && to === pending)
+  await handing(handedOver, () => ({}), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(given(host), handedOver.values)
+    assert.equal(logs.filter((line) => line.includes('could not be removed')).length, 1, logs.join('\n'))
+    assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')).values, {})
+    restore()
+    const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults }) // As if all were put back.
+    const again = await mountWorker(main, { host: second })
+    try {
+      assert.equal(((await again.request('state')) as any).problem, '')
+      assert.deepEqual(second.callsOf('settings.set'), [])
+      assert.equal(await exists(pending), false)
+    } finally {
+      await again.deactivate()
+    }
+  })
+})
+
 // The system refuses to read PENDING (EACCES here; EBUSY on Windows while another process holds it), start after start.
 // The local file stands in for it once; after that start the local file has Orca's values, so giving it again could only
 // overwrite one the person put back to its default in Orca's settings meanwhile. What the PENDING holds still reaches Orca
