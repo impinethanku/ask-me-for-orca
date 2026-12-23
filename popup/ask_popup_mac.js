@@ -144,6 +144,7 @@ function run([specPath, outPath]) {
   const PLACE = test ? test.place : spec.place, ATTACH = spec.attach_dir || join(TEMP, 'claude_ask_attachments')
   const GAP = 8, EDGE = 16, WIDTH = 600, ICON = 52
   let result = null, why = '', done = false, failed = false, shown = false, folded = false, moved = null, spot = null, openHeight = 360
+  let keyLater = false // The keyboard was asked for while the window was still clear.
   let draft = { has: false }, draftImages = [], restored = null
   const finish = (reason, value) => { if (done) return; done = true; why = reason; if (value) result = value }
 
@@ -198,6 +199,8 @@ document.addEventListener("keydown",function(e){if(e.key==="Enter"&&e.metaKey&&!
     panel.setFrameDisplay(offscreen ? $.NSMakeRect(-20000, -20000, width, height) : $.NSMakeRect(x, y, width, height), true)
     spot = panel.frame.origin
     if (!offscreen) { panel.alphaValue = 1; panel.ignoresMouseEvents = false }
+    // Once, now that it can be seen. An icon takes no typing: the next unfold asks for the keyboard again.
+    if (keyLater) { keyLater = false; if (!folded) panel.makeKeyAndOrderFront($()) }
   }
   const draggedAway = () => spot && (Math.abs(panel.frame.origin.x - spot.x) > 1 || Math.abs(panel.frame.origin.y - spot.y) > 1)
 
@@ -211,7 +214,8 @@ document.addEventListener("keydown",function(e){if(e.key==="Enter"&&e.metaKey&&!
       const want = { ...common, height: ICON, fold: true }
       const slot = PLACE ? reserve(PLACE, want) || reserve(PLACE, { ...want, force: true }) : { Top: a.bottom - ICON, Column: 0 }
       put(ICON, ICON, slot, a) // First, so that a fold file that can't be written doesn't leave it clear.
-      write(spec.fold, String(Math.max(0, Math.floor((a.bottom - slot.Top - ICON) / (ICON + GAP)))))
+      // A fold file that can't be written must not leave a small window that still shows the open page.
+      try { write(spec.fold, String(Math.max(0, Math.floor((a.bottom - slot.Top - ICON) / (ICON + GAP))))) } catch (e) { log(`fold file: ${e}`) }
     } else {
       remove(spec.fold)
       const want = { ...common, height: openHeight }
@@ -250,8 +254,11 @@ document.addEventListener("keydown",function(e){if(e.key==="Enter"&&e.metaKey&&!
     shown = true
   }
 
-  // Not while it is still clear: keys would go to a window you can't see.
-  const takeKeyboard = () => { if (!offscreen && +panel.alphaValue > 0) panel.makeKeyAndOrderFront($()); panel.makeFirstResponder(web) }
+  // Not while it is still clear: keys would go to a window you can't see. put() gives it the keyboard once it shows.
+  const takeKeyboard = () => {
+    if (!offscreen) { if (+panel.alphaValue > 0) panel.makeKeyAndOrderFront($()); else keyLater = true }
+    panel.makeFirstResponder(web)
+  }
 
   function openTarget(target) {
     const space = $.NSWorkspace.sharedWorkspace
