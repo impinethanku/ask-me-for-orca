@@ -953,6 +953,57 @@ test('a later start that fails before putting its files in place does not stop t
   }
 })
 
+// A start still on, trying a held file again, when a later start (another Orca, say) copies too: once the later start is
+// putting its files in place, the earlier one leaves out the rest of its own and goes on with the later start's. Its
+// held file is let go only after the later start has finished, so time does not matter. With `fails`, the later start's
+// copy fails before any file is in place, and the earlier one puts all of its own there.
+const retryingUnderLater = async (fails: boolean) => {
+  const names = await appNames()
+  const real = { ...main.appFiles }
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
+  let first = ''
+  let held = 0
+  const placed: string[] = []
+  main.appFiles.rename = async (from: string, to: string) => {
+    const tag = /\.(\d+-[0-9a-f]+)\.part$/.exec(from)![1]
+    first ||= tag
+    if (tag === first && ++held === 1) {
+      await gate
+      throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    }
+    await real.rename(from, to)
+    placed.push(`${tag === first ? 'old' : 'new'} ${basename(to)}`)
+  }
+  const workers: any[] = []
+  try {
+    workers.push(await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) }))
+    await until(() => held > 0)
+    if (fails) {
+      main.appFiles.cp = async () => {
+        throw Object.assign(new Error('ENOENT: made up for the test'), { code: 'ENOENT' })
+      }
+    }
+    workers.push(await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) }))
+    if (fails) assert.match(((await workers[1].request('state')) as any).problem, /^ENOENT/)
+    else await until(() => placed.filter((step) => step.startsWith('new')).length === names.length)
+    main.appFiles.cp = real.cp
+    release()
+    assert.equal(((await workers[0].request('state')) as any).problem, '')
+    assert.deepEqual(placed.filter((step) => step.startsWith('old')).length, fails ? names.length : 0, placed.join())
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    release()
+    Object.assign(main.appFiles, real)
+    for (const worker of workers) await worker.deactivate()
+  }
+}
+
+test("a start trying a held file again puts nothing in place over a later start's copy", { timeout: 60000 }, () => retryingUnderLater(false))
+
+test('a start trying a held file again is not stopped by a later start that fails before putting its files in place', { timeout: 60000 }, () => retryingUnderLater(true))
+
 // A file still held after the plugin is turned off stays old next to new ones until the next start: the log says so.
 test('files a stopped copy could not put in place are logged', { timeout: 60000 }, async () => {
   const names = await appNames()

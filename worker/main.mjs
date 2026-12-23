@@ -212,10 +212,13 @@ async function copyOnce(copy, signal) {
   copy.placing = true
   for (const name of names) {
     if (copy.done.has(name)) continue
+    // A later start putting its files in place stops this one here too, also between tries (see copyApp).
+    if (await laterStart(copy)) return false
     await appFiles.rename(partOf(copy, name), join(APP, name))
     copy.ready.delete(name)
     copy.done.add(name)
   }
+  return true
 }
 
 /**
@@ -304,7 +307,8 @@ async function copyApp(signal, log) {
     for (let tries = 1; ; tries++) {
       signal.throwIfAborted()
       try {
-        return await copyOnce(copy, signal)
+        if (await copyOnce(copy, signal)) return
+        break
       } catch (error) {
         if (!copyAgain(error) || tries >= COPY_TRIES) throw error
       }
@@ -315,6 +319,10 @@ async function copyApp(signal, log) {
     for (const name of copy.ready) await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
     throw error
   }
+  // Stopped for a later start that is putting its files in place: they are newer and they are all its own, so this
+  // start leaves out the rest of its own and goes on with those, as it would after that start had copied.
+  log(`copy: a later start is putting its files in ${APP}, so ${copy.ready.size} of this start's were left out`)
+  for (const name of copy.ready) await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
 }
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex')
