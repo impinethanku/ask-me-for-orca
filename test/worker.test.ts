@@ -835,15 +835,50 @@ test('a start that could not leave its mark still puts all its files in place on
   }
 })
 
-// A start turned off while a file is held keeps putting files in place for a moment (placeRest); a later start,
-// in this worker or another Orca's, may copy all of them meanwhile. The earlier start's files are older, so once
-// the later copy has started they no longer take the real names. Time stands still for the earlier start until
-// the later one has copied, so it is still trying however long that takes, and only the later start's mark stops it.
-// `later` runs once the earlier start is putting files in place, before the later one starts.
-const overLaterCopy = async (later: () => unknown = () => {}) => {
+// Time stands still for placeRest, which measures PLACE_MS with performance.now, until the returned function is called.
+const freezeClock = () => {
+  const own = Object.getOwnPropertyDescriptor(performance, 'now')
+  const frozen = performance.now()
+  Object.defineProperty(performance, 'now', { value: () => frozen, configurable: true, writable: true })
+  const thaw = () => void (own ? Object.defineProperty(performance, 'now', own) : delete (performance as any).now)
+  undo.push(thaw)
+  return thaw
+}
+
+// A clock set forward (or back) while a held file is tried again neither cuts the tries short nor draws them out.
+test('a clock set forward while a held file is tried again does not cut the tries short', { timeout: 60000 }, async () => {
   const names = await appNames()
   const now = Date.now
   undo.push(() => (Date.now = now))
+  const files = heldRename(4) // Held for about a second.
+  const rename = main.appFiles.rename
+  main.appFiles.rename = async (from: string, to: string) => {
+    if (files.tries.size === 1 && [...files.tries.values()][0] === 1) Date.now = () => now() + 3600 * 1000 // The second try: in placeRest.
+    return rename(from, to)
+  }
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => files.tries.size > 0)
+    } finally {
+      await worker.deactivate() // While copyApp waits to try again.
+    }
+    await until(() => files.placed.length === names.length)
+    assert.equal(files.tries.get(files.placed[0]), 5)
+  } finally {
+    Date.now = now
+    files.restore()
+  }
+})
+
+// A start turned off while a file is held keeps putting files in place for a moment (placeRest); a later start,
+// in this worker or another Orca's, may copy all of them meanwhile. The earlier start's files are older, so once
+// the later copy has started they no longer take the real names. Time stands still for the earlier start until
+// the later one has copied (freezeClock), so it is still trying however long that takes, and only the later start's mark stops it.
+// `later` runs once the earlier start is putting files in place, before the later one starts.
+const overLaterCopy = async (later: () => unknown = () => {}) => {
+  const names = await appNames()
+  let thaw = () => {}
   const real = main.appFiles.rename
   let release = () => {}
   const gate = new Promise<void>((resolve) => (release = resolve))
@@ -870,8 +905,7 @@ const overLaterCopy = async (later: () => unknown = () => {}) => {
     try {
       await until(() => held > 0)
       await later()
-      const frozen = Date.now()
-      Date.now = () => frozen
+      thaw = freezeClock()
     } finally {
       await worker.deactivate() // While copyApp waits to try again: the held file is tried again, PLACE_MS from now.
     }
@@ -889,7 +923,7 @@ const overLaterCopy = async (later: () => unknown = () => {}) => {
       await second.deactivate()
     }
   } finally {
-    Date.now = now
+    thaw()
     release()
     main.appFiles.rename = real
   }
@@ -916,8 +950,7 @@ test("a later start's marks are left, and the earlier start stops for them, whil
 // still puts all of its own there. Time stands still for the earlier start, as in overLaterCopy.
 test('a later start that fails before putting its files in place does not stop the earlier one', { timeout: 60000 }, async () => {
   const names = await appNames()
-  const now = Date.now
-  undo.push(() => (Date.now = now))
+  let thaw = () => {}
   const real = { ...main.appFiles }
   let release = () => {}
   const gate = new Promise<void>((resolve) => (release = resolve))
@@ -936,8 +969,7 @@ test('a later start that fails before putting its files in place does not stop t
     const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
     try {
       await until(() => held > 0)
-      const frozen = Date.now()
-      Date.now = () => frozen
+      thaw = freezeClock()
     } finally {
       await worker.deactivate() // While copyApp waits to try again: the held file is tried again until it is let go.
     }
@@ -956,7 +988,7 @@ test('a later start that fails before putting its files in place does not stop t
     assert.ok(tries > 1, String(tries)) // The earlier start was still trying when the later one failed.
     assert.deepEqual(await leftovers(), [])
   } finally {
-    Date.now = now
+    thaw()
     release()
     Object.assign(main.appFiles, real)
   }

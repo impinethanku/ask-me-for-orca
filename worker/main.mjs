@@ -36,7 +36,8 @@ const FRESH_MS = 20 * 1000 // An open popup's hook touches its list entry every 
 const COPY_TRIES = 20
 const COPY_WAIT_MS = 250
 // Once files have started taking their real names, a held one is tried again for this long even after the
-// plugin is turned off or the copy fails: short, as Orca may end the worker soon after turning it off.
+// plugin is turned off or the copy fails: short, as Orca may end the worker soon after turning it off. Measured
+// with performance.now, which setting the clock does not move.
 const PLACE_MS = 2000
 // The Windows popup's WebView2 files, from Microsoft's own package on NuGet. They are not in the
 // plugin (the community marketplace takes no binary files), so the worker fetches them once and
@@ -171,7 +172,8 @@ const markOf = (copy, kind = 'start') => `copy.${copy.tag}.${kind}`
 
 /**
  * Removes the temporary files and start marks a worker that no longer runs left in APP (ended while copying, say).
- * Those of a running process stay, this one's too: an earlier start in this process removes its own.
+ * Those of a running process stay, this one's too: a later start in this process removes them (leaveMark). A process
+ * id the system has given to another program since keeps its marks until that one ends.
  */
 async function clearParts() {
   for (const name of await readdir(APP).catch(() => [])) {
@@ -256,7 +258,7 @@ const laterStart = (copy) => copy.before !== null && readdir(APP).then((names) =
  * new ones are mixed until the next start, or until that later start has put its own in place.
  */
 async function placeRest(copy, log) {
-  const until = Date.now() + PLACE_MS
+  const until = performance.now() + PLACE_MS // Not the clock: setting it does not shorten or lengthen the tries.
   let later = false
   for (const name of [...copy.ready]) {
     for (;;) {
@@ -272,7 +274,7 @@ async function placeRest(copy, log) {
         copy.done.add(name)
         break
       } catch (error) {
-        if (!copyAgain(error) || Date.now() >= until) break
+        if (!copyAgain(error) || performance.now() >= until) break
         await wait(COPY_WAIT_MS)
       }
     }
@@ -290,16 +292,20 @@ async function placeRest(copy, log) {
  * Stopped while files are taking their real names, the rest are put in place first (placeRest): stopping
  * there would leave old and new files mixed, the one thing copying in two steps is for. A file still held
  * after PLACE_MS, or one that fails for another reason, does stay old next to new ones, and so do the files
- * not yet in place if Orca ends the worker before then; the next start copies all of them again. So do the
- * files left when a later start's mark stops placeRest, if that start does not put its own in place.
+ * not yet in place if Orca ends the worker before then; the next start copies all of them again. A later start
+ * that is putting its own files in place (its `.placing` mark) stops this copy before its next file, between tries
+ * too, and the start goes on with that start's files; if that start then ends before it has put them all in place,
+ * old and new stay mixed until the next start. Files left out are logged.
  */
 async function copyApp(signal, log) {
   const copy = { done: new Set(), ready: new Set(), placing: false, tag: `${process.pid}-${randomBytes(4).toString('hex')}`, before: null }
   await mkdir(APP, { recursive: true })
   // Its own mark first, then the marks already there: those are the earlier starts'. Two starts that leave their marks
   // at the same moment may each count the other's as earlier, and then neither stops for the other, as without marks.
-  // Not left (APP not writable, say), an earlier start that is still putting files in place does not see this one;
-  // this one still puts all its own files in place.
+  // Not left (APP not writable, say), and neither its `.placing`, an earlier start that is still putting files in place
+  // does not see this one; this one still puts all its own files in place. Nothing here locks APP: a later start that
+  // begins and puts a file in place between an earlier one's look (laterStart) and its rename can still get one old
+  // file over a new one; the next start copies them all again.
   await leaveMark(copy, 'start')
   copy.before = await readdir(APP).then((names) => new Set(names.map((name) => MARK.exec(name)?.[1]).filter(Boolean)), () => null)
   await clearParts()
@@ -687,11 +693,12 @@ export default async function activate(orca) {
     // init saves the settings it takes from an older copy and returns them only once, so it writes them to
     // PENDING before it saves them, and they wait there until Orca has them all: turned off or ended before
     // then, the next start gives Orca the rest. Not written, init saves nothing and the start stops here, so
-    // the next start takes them again. A value that is no longer what Orca had before (changed in Orca's
-    // settings since) is not overwritten, and so comes into the file with applySettings. Turned off before
-    // Orca's values were noted, they are not known: Orca's settings.get fills in the default from
-    // orca-plugin.json for each value never saved, so a value that is still the default, or that Orca does
-    // not have at all, is taken as not changed then.
+    // the next start takes them again. The worker writes PENDING again with what Orca had (`before`), then once
+    // more as each value is settled, which takes it out (handOver), and removes it at the end. A value that is no
+    // longer what Orca had before (changed in Orca's settings since) is not overwritten, and so comes into the file
+    // with applySettings. Turned off before Orca's values were noted, they are not known: Orca's settings.get fills
+    // in the default from orca-plugin.json for each value never saved, so a value that is still the default, or that
+    // Orca does not have at all, is taken as not changed then.
     const started = await bridge('init')
     if (started.error) throw new Error(`settings: ${started.error}`)
     if (off()) return
