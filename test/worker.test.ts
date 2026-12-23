@@ -1715,6 +1715,8 @@ async function refused(refuse: (key: string, off: () => void) => void, test: (wo
       }
     })
   }
+  const running: Promise<unknown>[] = []
+  const bridge = bridged((_, child) => void running.push(ended(child)))
   try {
     await mkdir(app, { recursive: true })
     await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
@@ -1723,6 +1725,8 @@ async function refused(refuse: (key: string, off: () => void) => void, test: (wo
     await test(worker, host, logs)
   } finally {
     await worker?.deactivate()
+    bridge.restore()
+    while (running.length) await Promise.all(running.splice(0)) // An apply still running would write the next test's local file.
     await rm(pending, { force: true })
     if (saved) await writeFile(local, saved)
     else await rm(local, { force: true })
@@ -2001,6 +2005,8 @@ const standInCutShort = async (how: 'get' | 'off' | 'endget' | 'endset', kept: b
   let reads = 0
   let sets = 0
   let reached = false
+  const running: Promise<unknown>[] = []
+  const bridge = bridged((_, child) => void running.push(ended(child)))
   try {
     await mkdir(app, { recursive: true })
     await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
@@ -2043,6 +2049,8 @@ const standInCutShort = async (how: 'get' | 'off' | 'endget' | 'endset', kept: b
   } finally {
     for (const worker of workers) await worker.deactivate()
     restore()
+    bridge.restore()
+    while (running.length) await Promise.all(running.splice(0)) // An apply still running would write the next test's local file.
     await rm(pending, { force: true })
     await rm(stoodIn, { force: true })
     if (saved) await writeFile(local, saved)
@@ -2074,6 +2082,8 @@ for (const code of ['EACCES', 'EBUSY']) {
 // given, so STOOD_IN keeps the rest. `next` then runs with what Orca has by then.
 const standInLeft = async (next: (settings: object) => Promise<void>) => {
   const saved = await readFile(local).catch(() => null)
+  const running: Promise<unknown>[] = []
+  const bridge = bridged((_, child) => void running.push(ended(child)))
   try {
     await mkdir(app, { recursive: true })
     await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
@@ -2088,6 +2098,8 @@ const standInLeft = async (next: (settings: object) => Promise<void>) => {
     assert.equal(JSON.parse(await readFile(stoodIn, 'utf8')).values.skipApps, 'Code.exe') // Not given yet.
     await next({ ...defaults, ...given(host) })
   } finally {
+    bridge.restore()
+    while (running.length) await Promise.all(running.splice(0)) // An apply still running would write the next test's local file.
     await rm(pending, { force: true })
     await rm(stoodIn, { force: true })
     if (saved) await writeFile(local, saved)
