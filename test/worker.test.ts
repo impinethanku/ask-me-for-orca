@@ -1177,7 +1177,7 @@ const given = (host: any) => Object.fromEntries(host.callsOf('settings.set').map
 function initAlone() {
   for (const [command, ...args] of main.pythonCandidates()) {
     const ran = childProcess.spawnSync(command, [...args, 'plugin_bridge.py', 'init'], { cwd: app, input: '{}', encoding: 'utf8' })
-    if (!ran.error) return JSON.parse(ran.stdout)
+    if (!ran.error && ran.status === 0) return JSON.parse(ran.stdout) // Not started, or failed (too old, say): the next one.
   }
   throw new Error('no Python')
 }
