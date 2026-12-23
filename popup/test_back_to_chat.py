@@ -1434,16 +1434,25 @@ class TerminalTabTests(unittest.TestCase):
             return ask_popup.terminal_tab("term_1")
 
     def test_the_tab_id_from_orca(self):
-        self.assertEqual(self.tab_for({"ok": True, "result": {"tabId": TERM, "terminal": "term_1"}}), TERM)
+        # As Orca 1.4.321 prints it: everything about the terminal is under result.terminal.
+        self.assertEqual(self.tab_for({"ok": True, "result": {"terminal": {
+            "handle": "term_1", "tabId": TERM, "leafId": "leaf-1", "title": "shell"}}}), TERM)
         (args, kwargs), = self.calls
         self.assertEqual(args, ["fake-orca", "terminal", "show", "--terminal", "term_1", "--json"])  # open_chat's CLI.
         self.assertEqual(kwargs["timeout"], 5)
 
     def test_anything_else_is_not_known(self):
         for name, given in (("refused", {"result": {"ok": False, "error": {"message": "no"}}}),
-                            ("failed", {"result": {"ok": True, "result": {"tabId": TERM}}, "code": 1}),
-                            ("no tabId", {"result": {"ok": True, "result": {"terminal": "term_1"}}}),
-                            ("tabId not text", {"result": {"ok": True, "result": {"tabId": 7}}}),
+                            ("failed", {"result": {"ok": True, "result": {"terminal": {"tabId": TERM}}}, "code": 1}),
+                            ("refused with a terminal", {"result": {"ok": False, "result": {"terminal": {"tabId": TERM}}}}),
+                            ("no tabId", {"result": {"ok": True, "result": {"terminal": {"handle": "term_1"}}}}),
+                            ("tabId not text", {"result": {"ok": True, "result": {"terminal": {"tabId": 7}}}}),
+                            ("tabId not under terminal", {"result": {"ok": True, "result": {"tabId": TERM}}}),
+                            ("no terminal", {"result": {"ok": True, "result": {}}}),
+                            ("terminal not an object", {"result": {"ok": True, "result": {"terminal": "term_1"}}}),
+                            ("terminal is a list", {"result": {"ok": True, "result": {"terminal": [{"tabId": TERM}]}}}),
+                            ("terminal is null", {"result": {"ok": True, "result": {"terminal": None}}}),
+                            ("result is null", {"result": {"ok": True, "result": None}}),
                             ("no result", {"result": {"ok": True}}),
                             ("result not an object", {"result": {"ok": True, "result": ["x"]}}),
                             ("not an object", {"result": [TERM]}),
@@ -1497,8 +1506,8 @@ class PlaceTests(unittest.TestCase):
 
     def terminal(self, tab_id, handle=None, own_env=None):
         """A question from an agent in the terminal with this tab id, of each kind: Claude Code's hooks by their
-        ORCA_TAB_ID, the worker's by the terminal's handle (`orca terminal show` gives handle, or tab_id), OpenCode by
-        the tab it passes. own_env: the popup's own ORCA_TAB_ID in "ask", which is never the terminal's."""
+        ORCA_TAB_ID, the worker's by the terminal's handle (the tabId `orca terminal show` gives for it is handle, or
+        tab_id), OpenCode by the tab it passes. own_env: the popup's own ORCA_TAB_ID in "ask", which is never the terminal's."""
         self.handles = {"term_1": tab_id if handle is None else handle}
         result = []
         for mode, data in self.KINDS:

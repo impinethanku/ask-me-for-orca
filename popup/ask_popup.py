@@ -471,13 +471,13 @@ def orca_exe():
 
 
 def terminal_tab(terminal):
-    """The tab id of the terminal a hook names by its handle ("term_..."), from `orca terminal show`, or "" when that
-    can't be told. One call of at most 5 seconds; never raises."""
+    """The tab id of the terminal a hook names by its handle ("term_..."), from result.terminal.tabId of
+    `orca terminal show`, or "" when that can't be told. One call of at most 5 seconds; never raises."""
     try:
         r = subprocess.run([orca_exe(), "terminal", "show", "--terminal", terminal, "--json"], capture_output=True,
                            timeout=5, creationflags=NO_WINDOW if os.name == "nt" else 0)
         j = json.loads(r.stdout.decode("utf-8", "replace"))
-        tab = j.get("result", {}).get("tabId") if not r.returncode and j.get("ok", True) else None
+        tab = j.get("result", {}).get("terminal", {}).get("tabId") if not r.returncode and j.get("ok", True) else None
     except Exception as error:
         log(f"{mode} terminal tab not known: {error!r}")
         return ""
