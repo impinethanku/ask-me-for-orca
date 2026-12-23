@@ -897,10 +897,19 @@ const overLaterCopy = async (later: () => unknown = () => {}) => {
 
 test("a start turned off while a file is held puts nothing in place over a later start's copy", { timeout: 60000 }, () => overLaterCopy())
 
-// On Windows a file another start is reading (placeRest looks before each try), or one an antivirus has just opened,
-// can't be written over by rename (EPERM). The later start's mark is left all the same.
-test("a later start's mark is left while a file there can't be written over, and the earlier start stops for it", { timeout: 60000 }, () =>
-  overLaterCopy(() => refuseFs(async (call, to) => call === 'rename' && startFile(to) && await exists(to))))
+// On Windows a mark another process has open (an antivirus that has just seen it, say) can be neither written over nor
+// removed (EPERM). Marks are only made new, so the later start's are left all the same; removing its own `.start` and
+// the earlier start's marks, once its `.placing` is there, fails, and neither that nor anything else stops it, while the
+// earlier start stops for it. (Before marks, copy.latest was written over by rename: that is no longer done.)
+test("a later start's marks are left, and the earlier start stops for them, while the marks there can't be written over or removed", { timeout: 60000 }, async () => {
+  let refused = 0
+  await overLaterCopy(() => refuseFs(async (call, to) => {
+    if (!startFile(to) || !(await exists(to))) return false
+    if (call === 'rm') refused++
+    return true
+  }))
+  assert.ok(refused > 0, 'no mark was to be removed')
+})
 
 // A later start leaves its mark, then fails before any of its files takes its real name (its copy fails here; turned off
 // or ended does the same): nothing would put its files in place, so the earlier start, turned off while a file is held,
