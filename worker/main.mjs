@@ -537,9 +537,12 @@ export default async function activate(orca) {
       }
       const before = pending.before ?? await defaults()
       if (off()) return
-      const unchanged = (key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
+      const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
       for (const [key, value] of Object.entries(pending.values)) {
-        if (!unchanged(key)) continue
+        // Read again for each value: one changed in Orca's settings while the one before it was given is not overwritten.
+        const current = await orca.settings.get()
+        if (off()) return
+        if (!unchanged(current, key)) continue
         try {
           await orca.settings.set(key, value)
         } catch (error) {

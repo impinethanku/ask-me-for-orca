@@ -1246,6 +1246,50 @@ test('a handed-over setting that failed because the plugin was turned off is giv
   })
 })
 
+// Settings handed over from PENDING (`values` with `before`, as a start left them) to a worker made from `module`,
+// with the local file there, so that init takes nothing. `test` gets the worker, its host and its log.
+const handedOver = { values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: defaults }
+async function handing(file: object | null, wrap: (given: any) => object, test: (worker: any, host: any, logs: string[]) => Promise<void>, settings: object = defaults) {
+  const saved = await readFile(local).catch(() => null)
+  await mkdir(app, { recursive: true })
+  await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+  if (file) await writeFile(pending, JSON.stringify(file))
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings })
+  const logs: string[] = []
+  const running: Promise<unknown>[] = []
+  const bridge = bridged((_, child) => void running.push(ended(child)))
+  let worker: any
+  try {
+    worker = await mountWorker({ ...main, default: (given: any) => main.default({ ...given, log: (line: string) => void logs.push(line), ...wrap(given) }) }, { host })
+    await test(worker, host, logs)
+  } finally {
+    await worker?.deactivate()
+    bridge.restore()
+    while (running.length) await Promise.all(running.splice(0))
+    await rm(pending, { recursive: true, force: true })
+    if (saved) await writeFile(local, saved)
+    else await rm(local, { force: true })
+  }
+}
+
+// Changed in Orca's settings while the value before it was given: the start reads Orca's settings again for each value.
+test("a setting changed in Orca's settings while another is handed over is not overwritten", { timeout: 60000 }, async () => {
+  await handing(handedOver, (given) => ({
+    settings: {
+      ...given.settings,
+      set: async (key: string, value: unknown) => {
+        await given.settings.set(key, value)
+        if (key === 'language') await given.settings.set('skipApps', 'notepad.exe') // The person, in Orca's settings.
+      }
+    }
+  }), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set').slice(0, 3), [{ key: 'language', value: 'ko' }, { key: 'skipApps', value: 'notepad.exe' }, { key: 'focusApp', value: 'Terminal' }])
+    assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['notepad'])
+    assert.equal(await exists(pending), false)
+  })
+})
+
 // Turned off when Orca's settings are read (applySettings) or when a bridge action starts: then none of the
 // actions in `never` runs, and no watcher or timer is started. A popup entry whose process is gone makes
 // refresh run the bridge's prune.
