@@ -43,15 +43,15 @@
     "settings": [
       {
         "key": "skipWordsOn",
-        "title": "Skip questions with these words",
+        "title": "Skip questions by keyword",
         "description": "A question that contains one of the words below stays in the app without a popup.",
         "type": "boolean",
         "default": false
       },
       {
         "key": "skipWords",
-        "title": "Skip questions with these words",
-        "description": "One per line. Used when \"Skip questions with these words\" is on.",
+        "title": "Skip questions by keyword",
+        "description": "One per line. Used when \"Skip questions by keyword\" is on.",
         "type": "string",
         "multiline": true,
         "default": ""

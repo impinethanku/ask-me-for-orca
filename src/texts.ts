@@ -24,7 +24,7 @@ const en = {
   skipFolders: 'No popup from these folders',
   notify: 'Question popups',
   notifyAll: 'All questions',
-  notifySkip: 'Skip questions with these words',
+  notifySkip: 'Skip questions by keyword',
   words: 'Words to skip',
   wordsHelp: 'One per line. Upper and lower case are the same.',
   foldersHelp: 'One per line. Part of a path is enough.',

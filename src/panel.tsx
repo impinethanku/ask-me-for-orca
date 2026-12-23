@@ -172,6 +172,11 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
     <Stack gap="md">
       <Box paddingX="sm"><Stack gap="md">
         <Heading level={1}>{t.settings}</Heading>
+        <Field label={t.language}>
+          <Select label={t.language} labelHidden value={v.language} onChange={(x) => put('language', x)}
+            options={[{ value: 'en', label: 'English' }, { value: 'ko', label: '한국어' }]} />
+        </Field>
+        <Separator />
         <Stack gap="sm">
           <RadioGroup label={t.notify} value={v.skipWordsOn ? 'skip' : 'all'} onChange={(x) => put('skipWordsOn', x === 'skip')}
             options={[{ value: 'all', label: t.notifyAll }, { value: 'skip', label: t.notifySkip }]} />
@@ -181,11 +186,6 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
             </Field>
           ) : null}
         </Stack>
-        <Separator />
-        <Field label={t.language}>
-          <Select label={t.language} labelHidden value={v.language} onChange={(x) => put('language', x)}
-            options={[{ value: 'en', label: 'English' }, { value: 'ko', label: '한국어' }]} />
-        </Field>
         <Separator />
         <Stack gap="xs">
           <Switch label={t.orcaOtherChats} checked={v.orcaOtherChats} onChange={(on) => put('orcaOtherChats', on)} />
