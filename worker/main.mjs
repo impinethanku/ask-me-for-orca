@@ -616,29 +616,40 @@ export default async function activate(orca) {
       if (off()) return
       const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
       const took = []
+      let writing = !pending.standIn // A PENDING that could not be read is not written over.
+      // Each value is taken out of PENDING once it is settled (given, already there, changed in Orca's settings, or
+      // refused), so that a start after this one ended compares only the rest. Not written (held, say), the rest of
+      // this start does not try again, and the next start compares those values again: one Orca already has is not
+      // given again; one put back to what Orca had before is, as nothing tells it from one never given.
+      const settled = async (key) => {
+        if (!writing) return
+        delete pending.values[key]
+        await writeWhole(PENDING, JSON.stringify(pending)).catch((error) => {
+          writing = false
+          orca.log(`settings: ${PENDING} could not be written (${error.message}), so the settings still in it are compared again at the next start`)
+        })
+      }
       for (const [key, value] of Object.entries(pending.values)) {
         // Read again for each value: one changed in Orca's settings while the one before it was given is not overwritten.
+        // One changed between this read and settings.set still is: Orca has no call that sets a value only if it is
+        // still the one read.
         const current = await orca.settings.get()
         if (off()) return
-        if (!unchanged(current, key)) continue
-        let taken = true
+        if (isDeepStrictEqual(current[key], value) || !unchanged(current, key)) {
+          await settled(key)
+          if (off()) return
+          continue
+        }
         try {
           await orca.settings.set(key, value)
+          took.push(key)
         } catch (error) {
           // Refused by Orca (too long for it, say): Orca keeps its own, which applySettings saves. Failed because
           // the plugin was turned off, it is given again at the next start.
-          taken = false
           if (off()) return
           orca.log(`settings: ${key} from ${pending.from} was not taken: ${error.message}`)
         }
-        if (taken) took.push(key)
-        if (taken && !pending.standIn) {
-          // Orca has it: out of PENDING, so that a start after this one ended does not give it again, even once it is
-          // back at what Orca had before. Ended between the two, or not written, the next start compares it again.
-          delete pending.values[key]
-          await writeWhole(PENDING, JSON.stringify(pending)).catch((error) =>
-            orca.log(`settings: ${PENDING} could not be written (${error.message}), so ${key} may be given again at the next start`))
-        }
+        await settled(key)
         if (off()) return
       }
       if (!pending.kept) {

@@ -1505,6 +1505,57 @@ test('a PENDING that cannot be read is named in the log and kept, and the start 
   })
 })
 
+// Settled values (given, changed in Orca's settings, refused) leave PENDING one by one: ended before the end, the next
+// start compares only those not settled yet, so it does not give again one the person has put back meanwhile.
+test('handed-over settings changed in Orca or refused leave PENDING as each is settled', { timeout: 60000 }, async () => {
+  let stop = () => {}
+  const file = { values: { skipApps: 'Code.exe', focusApp: 'Terminal', language: 'ko' }, from: 'old', before: defaults }
+  await handing(file, (given) => ({
+    settings: {
+      ...given.settings,
+      set: async (key: string, value: unknown) => {
+        if (key === 'skipApps') throw Object.assign(new Error('skipApps is too long'), { code: 'invalid_params' })
+        await given.settings.set(key, value)
+        if (key === 'language') stop() // The last one, then turned off before PENDING is removed.
+      }
+    }
+  }), async (worker, host) => {
+    stop = () => void worker.deactivate()
+    await assert.rejects(worker.request('state'), /turned off/) // Answered once the start has ended.
+    assert.deepEqual(host.callsOf('settings.set'), [{ key: 'language', value: 'ko' }])
+    assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')).values, {})
+    const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults, language: 'ko' } }) // focusApp put back.
+    const again = await mountWorker(main, { host: second })
+    try {
+      assert.equal(((await again.request('state')) as any).problem, '')
+      assert.deepEqual(second.callsOf('settings.set'), [])
+      assert.equal(await exists(pending), false)
+    } finally {
+      await again.deactivate()
+    }
+  }, { ...defaults, focusApp: 'Code' })
+})
+
+// A value Orca already has (taken by a start that ended before PENDING was written again, say) is not given again.
+test('a handed-over setting Orca already has is not given again', { timeout: 60000 }, async () => {
+  await handing({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: defaults.focusApp }, from: 'old' }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set'), [{ key: 'skipApps', value: 'Code.exe' }])
+    assert.equal(await exists(pending), false)
+  }, { ...defaults, language: 'ko' })
+})
+
+// PENDING held (Windows) while the values are given: they still all reach Orca, and the log says so once, not for each.
+test('a PENDING that cannot be written again while settings are given is logged once', { timeout: 60000 }, async () => {
+  refuseFs((call, to) => call === 'rename' && to === pending)
+  await handing(handedOver, () => ({}), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(given(host), handedOver.values)
+    assert.equal(logs.filter((line) => line.includes('could not be written')).length, 1, logs.join('\n'))
+    assert.equal(await exists(pending), false)
+  })
+})
+
 // The system refuses to read PENDING (EACCES here; EBUSY on Windows while another process holds it), start after start.
 // The local file stands in for it once; after that start the local file has Orca's values, so giving it again could only
 // overwrite one the person put back to its default in Orca's settings meanwhile. What the PENDING holds still reaches Orca
