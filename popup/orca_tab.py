@@ -140,8 +140,13 @@ def session(db):
 
 
 def open_chat(db):
-    """The chat id of the tab open now in Orca, or "" when it is not a chat or can't be known."""
-    found = session(db)
+    """The chat id of the tab open now in the group in use (where the user types), or "" when it is not a chat or
+    can't be known. Other groups of a split screen are not looked at: on_screen looks at every group."""
+    return active_chat(session(db))
+
+
+def active_chat(found):
+    """open_chat from what session() read."""
     if found is None:
         return ""
     group_id, groups, tabs, _ = found
@@ -184,7 +189,11 @@ def shown_chats(db):
     """The chats on screen now in Orca, in every group of the workspace shown (a split screen has more than one), as a
     set: empty when every tab on screen is surely not a chat (a terminal, a file). None when that can't be known: the
     record can't be read or has another shape, a group on screen has no tab, or a tab is of a kind not known."""
-    found = session(db)
+    return screen_chats(session(db))
+
+
+def screen_chats(found):
+    """shown_chats from what session() read."""
     if found is None:
         return None
     group_id, groups, tabs, layout = found
@@ -221,23 +230,41 @@ def usable(chat):
 
 
 def shown_chat(folder=None):
-    """The chat open now in the profile Orca uses, or "" when the open tab is not a chat or that can't be known."""
+    """The chat open now in the group in use, in the profile Orca uses, or "" when that tab is not a chat or that
+    can't be known (open_chat). The popup goes by on_screen, which sees every group."""
     db = state_db(folder)
     return open_chat(db) if db else ""
 
 
 def showing(chat, folder=None):
-    """The chat is the tab open now in the profile Orca uses. False when that can't be known."""
+    """The chat is the tab open now in the group in use, in the profile Orca uses. False when that can't be known."""
     chat = usable(chat)
     return bool(chat) and shown_chat(folder) == chat
 
 
+def on_screen(chat, folder=None):
+    """Whether the chat is on screen now in the profile Orca uses, by the same rule the popup appears by (shown_chats):
+    True when any group shows it, False when it is surely in none, None when that can't be known. When the other
+    groups can't be known (shown_chats gives None), the group in use showing it is still True; not knowing is never
+    False. One read of the record for both."""
+    chat = usable(chat)
+    db = state_db(folder) if chat else None
+    found = session(db) if db else None
+    if found is None:
+        return None
+    chats = screen_chats(found)
+    if chats is not None:
+        return chat in chats
+    return True if active_chat(found) == chat else None
+
+
 class Watch:
-    """Says when the user has come back to the chat that asked: it is the open tab and Orca is the front window,
-    for DWELL_SEC, so passing through it on the way to another chat doesn't count. Only coming back counts: the user
-    has to have been seen elsewhere first, in another app or on another chat in Orca. A chat already open when the
-    popup appeared doesn't close it, and "not known" (the front window or the record couldn't be read) is not
-    elsewhere. A popup can stay folded for hours,
+    """Says when the user has come back to the chat that asked: it is on screen in Orca, in any group of a split
+    screen (on_screen), and Orca is the front window, for DWELL_SEC, so passing through it on the way to another chat
+    doesn't count. Only coming back counts: the user has to have been seen elsewhere first, in another app or with
+    the chat surely not on screen in Orca (another chat, a terminal, a file). A chat already on screen when the
+    popup appeared doesn't close it, and "not known" (the front window or the record couldn't be read, a tab of a
+    kind not known) is not elsewhere. A popup can stay folded for hours,
     so the record is read only when its files change (at most every READ_GAP_SEC) or, on Windows, when Orca comes to
     the front; nothing is read on Windows while Orca is behind. On macOS and Linux the front window is asked while
     the chat was found open, and while it is not until the user has been seen elsewhere: going to another app or back
@@ -250,7 +277,7 @@ class Watch:
         self.away = None  # Since when the front window has been asked less often (macOS and Linux).
         self.ask_due = 0.0  # macOS and Linux, chat not open: when the front window may be asked next.
         self.front = False  # Orca was in front at the last ask (Windows).
-        self.left = False  # The user was seen elsewhere since the popup appeared: another app, or another chat.
+        self.left = False  # The user was seen elsewhere since the popup appeared: another app, or not on the chat.
         self.read, self.read_at, self.open = object(), float("-inf"), False  # Files when last read, when, result.
 
     def back(self, now=None):
@@ -276,10 +303,10 @@ class Watch:
                 return self.behind(now, front)
         files = stamp(self.folder)
         if came or files != self.read and now - self.read_at >= READ_GAP_SEC:
-            shown = shown_chat(self.folder)
+            seen = on_screen(self.chat, self.folder)
             was_open = self.open
-            self.read, self.read_at, self.open = files, now, shown == self.chat
-            self.left = self.left or bool(shown) and not self.open  # Another chat is open in Orca.
+            self.read, self.read_at, self.open = files, now, seen is True
+            self.left = self.left or seen is False  # The chat is surely not on screen in Orca.
             if self.open and not was_open:
                 self.away = None  # The chat has just been opened: ask for the front window often again.
                 self.ask_due = 0.0
@@ -289,8 +316,8 @@ class Watch:
                 self.away = None
                 return False
             # macOS and Linux: going to another app changes nothing in the record, so until the user has been seen
-            # elsewhere the front window is asked here too, as rarely as while Orca is behind. Only that ask is
-            # spaced out: the record is still looked at every CHECK_SEC, so another chat passed through is seen.
+            # elsewhere (the screen not known) the front window is asked here too, as rarely as while Orca is behind.
+            # Only that ask is spaced out: the record is still looked at every CHECK_SEC, so another chat is seen.
             if now >= self.ask_due:
                 self.behind(now, self.in_front())
                 self.ask_due, self.due = self.due, now + CHECK_SEC

@@ -5,7 +5,7 @@ Orca's record of its open tabs is made up here in the same form as Orca writes i
 import io
 import json
 import os
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 import shutil
 import sqlite3
@@ -47,11 +47,16 @@ def tab(chat):
 
 
 def layout(*group_ids):
-    """Orca's tabGroupLayouts for these groups side by side: split nodes down to one node with a groupId for each."""
-    node = {"groupId": group_ids[-1]}
+    """Orca's tabGroupLayouts for these groups side by side: split nodes down to one leaf with a groupId for each."""
+    node = leaf(group_ids[-1])
     for group_id in reversed(group_ids[:-1]):
-        node = {"type": "split", "direction": "horizontal", "first": {"groupId": group_id}, "second": node, "ratio": 0.5}
+        node = {"type": "split", "direction": "horizontal", "first": leaf(group_id), "second": node, "ratio": 0.5}
     return node
+
+
+def leaf(group_id):
+    """A group's node as Orca writes it."""
+    return {"type": "leaf", "groupId": group_id}
 
 
 def make_record(folder, open_chat="chat-a", workspace=BOT, profile="default", parts=None, wal=False):
@@ -95,6 +100,21 @@ def make_record(folder, open_chat="chat-a", workspace=BOT, profile="default", pa
     finally:
         connection.close()
     return db
+
+
+NOT_CHAT_TABS = [{"id": "terminal-1", "entityId": "pty-1", "contentType": "terminal"},
+                 {"id": "editor-1", "entityId": "C:/work/repo/a.txt", "contentType": "editor"},
+                 {"id": "browser-1", "entityId": "page-1", "contentType": "browser"},
+                 {"id": "room-1", "entityId": "bot-group-member-x", "contentType": "room"},
+                 {"id": "settings-1", "entityId": "x", "contentType": "settings"}]  # The last is of a kind not known.
+
+
+def screen_record(folder, *active, in_use="group-1"):
+    """A record of the bot's home with one group for each tab id in active, all on screen side by side."""
+    return make_record(folder, "chat-b", parts={
+        key("activeGroupIdByWorktree", BOT): in_use,
+        key("tabGroups", BOT): [{"id": f"group-{n}", "activeTabId": tab_id} for n, tab_id in enumerate(active, 1)],
+        key("unifiedTabs", BOT): [tab("chat-a"), tab("chat-b"), *NOT_CHAT_TABS]})
 
 
 class RecordTests(unittest.TestCase):
@@ -224,6 +244,31 @@ class RecordTests(unittest.TestCase):
         finally:
             exclusive.close()
 
+    def test_on_screen_sees_every_group_and_does_not_guess(self):
+        """on_screen goes by the same rule as the popup appearing (shown_chats), in one read of the record."""
+        def shows(*active, in_use="group-1"):
+            screen_record(self.folder, *active, in_use=in_use)
+            return orca_tab.on_screen("chat-a", self.folder)
+        self.assertIs(shows(orca_tab.TAB + "chat-a"), True)
+        self.assertIs(shows("terminal-1", orca_tab.TAB + "chat-a"), True)  # In the group not in use.
+        self.assertIs(shows("terminal-1", orca_tab.TAB + "chat-a", in_use="group-2"), True)
+        for active in (("terminal-1",), ("editor-1",), ("browser-1",), ("room-1",), (orca_tab.TAB + "chat-b",),
+                       ("terminal-1", orca_tab.TAB + "chat-b")):
+            with self.subTest(active=active):
+                self.assertIs(shows(*active), False)
+        self.assertIsNone(shows("settings-1"))  # A tab of a kind not known.
+        self.assertIsNone(shows("terminal-1", "settings-1"))
+        self.assertIs(shows(orca_tab.TAB + "chat-a", "settings-1"), True)  # The group in use still counts.
+        self.assertIsNone(shows("settings-1", orca_tab.TAB + "chat-a"))  # The other group alone is not known.
+        self.assertIsNone(orca_tab.on_screen("chat-a", self.folder / "nowhere"))  # No record.
+        self.assertIsNone(orca_tab.on_screen("", self.folder))
+        self.assertIsNone(orca_tab.on_screen(orca_tab.GROUP_CHAT + "x", self.folder))
+        reads = []
+        real = orca_tab.session
+        with patch.object(orca_tab, "session", lambda db: reads.append(db) or real(db)):
+            shows("terminal-1", orca_tab.TAB + "chat-a")
+        self.assertEqual(len(reads), 1)
+
     def test_data_folder_is_the_workers(self):
         with patch.dict(os.environ, {"ORCA_USER_DATA_PATH": str(self.folder)}):
             self.assertEqual(orca_tab.data_folder(), self.folder)
@@ -241,7 +286,9 @@ class RecordTests(unittest.TestCase):
 
 class WatchTests(unittest.TestCase):
     """How long the chat has to stay open, and how often the front window is asked. Orca writes its record when
-    the open tab changes, so here the record's files change with it. The macOS and Linux way unless a test says."""
+    the open tab changes, so here the record's files change with it. The macOS and Linux way unless a test says.
+    self.open is what on_screen gives: True, the chat that asked is on screen; False, it surely is not (another chat,
+    a terminal); None, the screen can't be known."""
 
     def setUp(self):
         self.open = True
@@ -249,10 +296,10 @@ class WatchTests(unittest.TestCase):
         self.asked = 0
         self.reads = 0
 
-        def shown_chat(folder=None):  # The chat that asked, or another chat; "unknown" when that can't be read.
+        def on_screen(chat, folder=None):
             self.reads += 1
-            return "chat-a" if self.open is True else "chat-b" if self.open is False else ""
-        for name, value in (("shown_chat", shown_chat), ("stamp", lambda folder=None: self.open), ("FRONT_FIRST", False)):
+            return self.open
+        for name, value in (("on_screen", on_screen), ("stamp", lambda folder=None: self.open), ("FRONT_FIRST", False)):
             p = patch.object(orca_tab, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -300,10 +347,11 @@ class WatchTests(unittest.TestCase):
             self.assertFalse(watch.back(step / 10))
         self.assertEqual(self.asked, 0)
 
-    def test_a_long_stay_on_a_tab_that_is_not_a_chat_still_sees_another_chat(self):
-        """macOS and Linux: Orca in front on a terminal tab until the front window is asked only every BEHIND_MAX_SEC,
-        then a few seconds on another chat, then the chat that asked. Only the asks are spaced out, not the reads."""
-        self.open, self.front = None, True  # A tab that is not a chat.
+    def test_a_long_stay_on_a_screen_not_known_still_sees_another_chat(self):
+        """macOS and Linux: Orca in front on a screen not known (a tab of a kind not known) until the front window is
+        asked only every BEHIND_MAX_SEC, then a few seconds on another chat, then the chat that asked. Only the asks
+        are spaced out, not the reads."""
+        self.open, self.front = None, True  # The screen can't be known.
         watch = orca_tab.Watch("chat-a", self.in_front)
         step, asked = 0, 0
         while step < 200 * 10 or self.asked == asked:  # Leave just after an ask: the longest wait for the next.
@@ -321,8 +369,8 @@ class WatchTests(unittest.TestCase):
         self.assertLessEqual(closed - back, orca_tab.DWELL_SEC + orca_tab.READ_GAP_SEC + orca_tab.CHECK_SEC + 0.1)
 
     def test_opening_the_chat_after_a_long_stay_elsewhere_asks_often_again(self):
-        """After a long stay on a tab that is not a chat, the chat that asked is opened and the user goes straight
-        to another app and back: the gap that grew on that tab is not carried over."""
+        """After a long stay on a screen not known, the chat that asked is opened and the user goes straight
+        to another app and back: the gap that grew there is not carried over."""
         self.open, self.front = None, True
         watch = orca_tab.Watch("chat-a", self.in_front)
         for step in range(200 * 10):
@@ -336,8 +384,8 @@ class WatchTests(unittest.TestCase):
         self.assertLessEqual(closed - 203.0, orca_tab.BEHIND_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC + 0.1)
 
     def test_a_short_look_at_the_chat_after_a_long_stay_elsewhere_asks_often_again(self):
-        """macOS and Linux: after a long stay on a tab that is not a chat, the chat that asked is opened for a moment,
-        then the user goes back to that tab and on to another app: the late ask from before is not waited for, so
+        """macOS and Linux: after a long stay on a screen not known, the chat that asked is opened for a moment,
+        then the user goes back to that screen and on to another app: the late ask from before is not waited for, so
         coming back to the chat closes the popup."""
         self.open, self.front = None, True
         watch = orca_tab.Watch("chat-a", self.in_front)
@@ -350,7 +398,7 @@ class WatchTests(unittest.TestCase):
         for _ in range(10):
             self.assertFalse(watch.back(step / 10))
             step += 1
-        self.open = None  # Back to the tab that is not a chat, then at once another app for 3 seconds.
+        self.open = None  # Back to the screen not known, then at once another app for 3 seconds.
         for _ in range(5):
             self.assertFalse(watch.back(step / 10))
             step += 1
@@ -431,18 +479,18 @@ class WatchTests(unittest.TestCase):
                 self.assertLessEqual(closed - 8.0, orca_tab.BEHIND_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC)
                 self.assertLessEqual(self.reads - reads, 1)  # No more reads than before.
 
-    def test_back_from_another_app_through_a_tab_that_is_not_a_chat_closes(self):
-        """A terminal or file tab is open while the user is in another app; back in Orca, they open the chat."""
+    def test_back_from_another_app_through_a_screen_not_known_closes(self):
+        """A screen that can't be known is shown while the user is in another app; back in Orca, they open the chat."""
         for windows in (False, True):
             with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):
-                self.open, self.front = None, True  # A tab that is not a chat.
+                self.open, self.front = None, True  # The screen can't be known.
                 watch = orca_tab.Watch("chat-a", self.in_front)
                 for step in range(30):
                     self.assertFalse(watch.back(step / 10))
                 self.front = False  # Another app.
                 for step in range(30, 80):
                     self.assertFalse(watch.back(step / 10))
-                self.front = True  # Back in Orca, still on that tab.
+                self.front = True  # Back in Orca, still on that screen.
                 for step in range(80, 110):
                     self.assertFalse(watch.back(step / 10))
                 self.open = True  # Then on to the chat that asked.
@@ -470,12 +518,12 @@ class WatchTests(unittest.TestCase):
     def test_a_problem_while_watching_keeps_the_popup(self):
         def broken(*args):
             raise TypeError("unhashable type: 'dict'")
-        with patch.object(orca_tab, "shown_chat", broken):
+        with patch.object(orca_tab, "on_screen", broken):
             self.assertFalse(orca_tab.Watch("chat-a", self.in_front).back(1.0))
         self.assertFalse(orca_tab.Watch("chat-a", broken).back(1.0))
 
     def test_no_chat_reads_nothing(self):
-        with patch.object(orca_tab, "shown_chat", side_effect=AssertionError("read")):
+        with patch.object(orca_tab, "session", side_effect=AssertionError("read")):
             for chat in ("", None, "bot-group-member-x"):
                 self.assertFalse(orca_tab.Watch(chat, self.in_front).back(1.0))
 
@@ -491,12 +539,12 @@ class WatchCostTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
         self.db = make_record(self.folder, "chat-b")
         self.reads = self.asks = 0
-        real = orca_tab.open_chat
+        real = orca_tab.session
 
-        def open_chat(db):
+        def session(db):  # The one read of the record, for both the open tab and the rest of the screen.
             self.reads += 1
             return real(db)
-        p = patch.object(orca_tab, "open_chat", open_chat)
+        p = patch.object(orca_tab, "session", session)
         p.start()
         self.addCleanup(p.stop)
 
@@ -534,6 +582,15 @@ class WatchCostTests(unittest.TestCase):
                 self.reads = self.asks = 0
                 self.assert_cost(windows, True, written, reads, 0)
 
+    def test_orca_in_front_on_a_tab_that_is_not_a_chat(self):
+        """A terminal on screen is elsewhere: it is read as often as another chat, and no front window is asked."""
+        screen_record(self.folder, "terminal-1")
+        gap = self.MINUTES * 60 / orca_tab.READ_GAP_SEC + 1
+        for windows, written, reads in ((True, False, 1), (True, True, gap), (False, False, 1), (False, True, gap)):
+            with self.subTest(windows=windows, written=written):
+                self.reads = self.asks = 0
+                self.assert_cost(windows, True, written, reads, 0)
+
     def test_orca_behind_with_the_chat_open(self):
         """macOS and Linux ask for the front window while the chat is open: once a second was 1200 processes."""
         make_record(self.folder, "chat-a")
@@ -563,6 +620,151 @@ class WatchCostTests(unittest.TestCase):
                 step += 1
         self.assertIsNotNone(closed)
         self.assertLessEqual(closed - back, orca_tab.BEHIND_MAX_SEC + orca_tab.DWELL_SEC + orca_tab.CHECK_SEC)
+
+
+class ScreenTests(unittest.TestCase):
+    """Each row of the table of what closes the popup, on real records of Orca's screen, the Windows way (FRONT_FIRST)
+    and the macOS and Linux way. "Sees" is staying DWELL_SEC with Orca in front. A fake clock in steps of run_ui's
+    loop; each change of screen is a new write of the record."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="orca_screen_"))
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        self.front, self.step, self.writes = True, 0, 0
+
+    def show(self, *active, in_use="group-1"):
+        db = screen_record(self.folder, *active, in_use=in_use)
+        self.writes += 1
+        ns = 10 ** 18 + self.writes * 10 ** 9  # Each write leaves a new time, as Orca's would.
+        os.utime(db, ns=(ns, ns))
+
+    def run_for(self, watch, seconds):
+        """When the popup closed within these seconds, or None."""
+        for _ in range(round(seconds * 10)):
+            now, self.step = self.step / 10, self.step + 1
+            if watch.back(now):
+                return now
+        return None
+
+    def watch(self, *active, in_use="group-1"):
+        self.show(*active, in_use=in_use)
+        watch = orca_tab.Watch("chat-a", lambda: self.front, self.folder)
+        self.assertIsNone(self.run_for(watch, 3))
+        return watch
+
+    def assert_closes_on_seeing(self, watch, *active, in_use="group-1", opened=None):
+        """The chat is on screen from opened (now, unless given) and stays."""
+        opened = self.step / 10 if opened is None else opened
+        self.show(*active, in_use=in_use)
+        closed = self.run_for(watch, 5)
+        self.assertIsNotNone(closed)
+        self.assertGreaterEqual(closed - opened, orca_tab.DWELL_SEC)
+        self.assertLessEqual(closed - opened, orca_tab.DWELL_SEC + orca_tab.READ_GAP_SEC + orca_tab.CHECK_SEC + 0.1)
+
+    @contextmanager
+    def way(self, windows):
+        """The Windows way, or the macOS and Linux way, from a fresh start."""
+        with self.subTest(windows=windows), patch.object(orca_tab, "FRONT_FIRST", windows):
+            self.front, self.step = True, 0
+            yield
+
+    def test_seeing_the_chat_from_a_tab_that_is_not_a_chat_closes(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for tab_id in ("terminal-1", "editor-1", "browser-1", "room-1"):
+                    with self.subTest(tab=tab_id):
+                        self.assert_closes_on_seeing(self.watch(tab_id), orca_tab.TAB + "chat-a")
+
+    def test_seeing_the_chat_from_a_split_screen_on_a_terminal_and_another_chat_closes(self):
+        for windows in (True, False):
+            with self.way(windows):
+                watch = self.watch("terminal-1", orca_tab.TAB + "chat-b")
+                self.assert_closes_on_seeing(watch, orca_tab.TAB + "chat-a", orca_tab.TAB + "chat-b")
+
+    def test_seeing_the_chat_from_another_chat_closes(self):
+        for windows in (True, False):
+            with self.way(windows):
+                self.assert_closes_on_seeing(self.watch(orca_tab.TAB + "chat-b"), orca_tab.TAB + "chat-a")
+
+    def test_the_chat_opened_beside_a_terminal_closes_while_the_terminal_is_in_use(self):
+        """The chat that asked is opened in another group, then the user goes back to typing in the terminal: the
+        chat is still on screen."""
+        for windows in (True, False):
+            with self.way(windows):
+                for start in (("terminal-1",), (orca_tab.TAB + "chat-b",), ("terminal-1", orca_tab.TAB + "chat-b")):
+                    with self.subTest(start=start):
+                        watch = self.watch(*start)
+                        opened = self.step / 10
+                        self.show("terminal-1", orca_tab.TAB + "chat-a", in_use="group-2")
+                        self.assertIsNone(self.run_for(watch, 0.2))
+                        self.assert_closes_on_seeing(watch, "terminal-1", orca_tab.TAB + "chat-a", opened=opened)
+
+    def test_back_from_another_app_to_the_chat_closes(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for start in ("terminal-1", orca_tab.TAB + "chat-a"):  # Orca showed a terminal, or already the chat.
+                    with self.subTest(start=start):
+                        self.front = False
+                        watch = self.watch(start)
+                        self.assertIsNone(self.run_for(watch, 3))
+                        self.front = True
+                        self.show(orca_tab.TAB + "chat-a")
+                        back = self.step / 10
+                        closed = self.run_for(watch, 15)
+                        self.assertIsNotNone(closed)
+                        self.assertLessEqual(closed - back,
+                                             orca_tab.BEHIND_SEC + orca_tab.DWELL_SEC + orca_tab.READ_GAP_SEC + 0.2)
+
+    def test_the_chat_already_on_screen_stays(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for active, in_use in (((orca_tab.TAB + "chat-a",), "group-1"),
+                                       (("terminal-1", orca_tab.TAB + "chat-a"), "group-1"),
+                                       ((orca_tab.TAB + "chat-a", "settings-1"), "group-1")):
+                    with self.subTest(active=active):
+                        watch = self.watch(*active, in_use=in_use)
+                        self.show(*active, in_use=in_use)  # Written again, as a late write would be.
+                        self.assertIsNone(self.run_for(watch, 10))
+
+    def test_a_screen_not_known_stays(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for start in (("settings-1",), ("terminal-1", "settings-1"), ("terminal-9",)):
+                    with self.subTest(start=start):
+                        watch = self.watch(*start)
+                        self.assertIsNone(self.run_for(watch, 5))
+                        self.show(orca_tab.TAB + "chat-a")  # Not knowing was not being elsewhere.
+                        self.assertIsNone(self.run_for(watch, 5))
+                with self.subTest(start="a record that can't be read"):
+                    db = Path(self.folder, "profiles", "default", "profile-state.db")
+                    db.write_bytes(b"not a database")
+                    watch = orca_tab.Watch("chat-a", lambda: self.front, self.folder)
+                    self.assertIsNone(self.run_for(watch, 5))
+                    db.unlink()
+                    self.show(orca_tab.TAB + "chat-a")
+                    self.assertIsNone(self.run_for(watch, 5))
+
+    def test_the_front_window_not_known_never_closes(self):
+        """Linux on Wayland: the front window can't be told."""
+        for windows in (True, False):
+            with self.way(windows):
+                self.front = None
+                for start in ("terminal-1", orca_tab.TAB + "chat-b"):
+                    with self.subTest(start=start):
+                        watch = self.watch(start)
+                        self.show(orca_tab.TAB + "chat-a")
+                        self.assertIsNone(self.run_for(watch, 15))
+
+    def test_passing_through_the_chat_stays(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for start in ("terminal-1", "editor-1", orca_tab.TAB + "chat-b"):
+                    with self.subTest(start=start):
+                        watch = self.watch(start)
+                        self.show(orca_tab.TAB + "chat-a")
+                        self.assertIsNone(self.run_for(watch, orca_tab.DWELL_SEC - 0.2))
+                        self.show(start)
+                        self.assertIsNone(self.run_for(watch, 5))
 
 
 class FakeWindow:
