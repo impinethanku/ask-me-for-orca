@@ -157,6 +157,9 @@ const partOf = (copy, name) => join(APP, `${name}.${copy.tag}.part`)
 const PART = /\.(\d+)-[0-9a-f]+\.part$/
 // `<name>.part`, from versions before the token, says no process: it is left alone while a copy may still use it.
 const OLD_PART_MS = 10 * 60 * 1000
+// The token of the copy that started last, in this worker or another Orca's: a stopped copy puts no more files in place
+// once a later one has started (placeRest).
+const LATEST = join(APP, 'copy.latest')
 
 /**
  * Removes the temporary files a worker that no longer runs left in APP (ended while copying, say). Those of
@@ -221,6 +224,9 @@ async function placeRest(copy) {
   const until = Date.now() + PLACE_MS
   for (const name of [...copy.ready]) {
     for (;;) {
+      // A later start's copy may already be in place, and its files are newer: this one stops, and its temporary
+      // files are removed. One that started between this look and the rename can still be overwritten.
+      if (await readFile(LATEST, 'utf8').then((tag) => tag !== copy.tag, () => false)) return
       try {
         await appFiles.rename(partOf(copy, name), join(APP, name))
         copy.ready.delete(name)
@@ -245,6 +251,9 @@ async function placeRest(copy) {
 async function copyApp(signal) {
   const copy = { done: new Set(), ready: new Set(), placing: false, tag: `${process.pid}-${randomBytes(4).toString('hex')}` }
   await clearParts()
+  // Not written (held on Windows, say), an earlier start that is still putting files in place does not see this one.
+  await mkdir(APP, { recursive: true })
+  await writeWhole(LATEST, copy.tag).catch(() => {})
   try {
     for (let tries = 1; ; tries++) {
       signal.throwIfAborted()

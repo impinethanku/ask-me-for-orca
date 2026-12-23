@@ -756,6 +756,55 @@ test('a file that fails for another reason while files are put in place leaves t
   }
 })
 
+// A start turned off while a file is held keeps putting files in place for a moment (placeRest); a later start,
+// in this worker or another Orca's, may copy all of them meanwhile. The earlier start's files are older, so once
+// the later copy has started they no longer take the real names.
+test("a start turned off while a file is held puts nothing in place over a later start's copy", { timeout: 60000 }, async () => {
+  const names = await appNames()
+  const real = main.appFiles.rename
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
+  let first = ''
+  let held = 0
+  const placed: string[] = []
+  main.appFiles.rename = async (from: string, to: string) => {
+    const tag = /\.(\d+-[0-9a-f]+)\.part$/.exec(from)![1]
+    first ||= tag
+    if (tag === first) {
+      held++
+      if (held === 1 || !(await Promise.race([gate.then(() => true), sleep(0).then(() => false)]))) {
+        throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+      }
+    }
+    await real(from, to)
+    placed.push(`${tag === first ? 'old' : 'new'} ${basename(to)}`)
+  }
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => held > 0)
+    } finally {
+      await worker.deactivate() // While copyApp waits to try again: the held file is tried again for PLACE_MS.
+    }
+    const later = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => placed.filter((step) => step.startsWith('new')).length === names.length)
+      const tries = held
+      release()
+      await sleep(1500)
+      assert.ok(tries > 1, String(tries)) // The earlier start was still trying when the later one had copied.
+      assert.deepEqual(placed.filter((step) => step.startsWith('old')), [])
+      assert.deepEqual(await leftovers(), [])
+    } finally {
+      await later.deactivate()
+    }
+  } finally {
+    release()
+    main.appFiles.rename = real
+  }
+})
+
 // A worker turned off, or another Orca, cleans up its temporary files while a new start copies to the same folder.
 test("another start's cleanup leaves this start's temporary files alone", { timeout: 60000 }, async () => {
   const real = { ...main.appFiles }
