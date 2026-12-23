@@ -9,6 +9,7 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # GitHub often has no Mac free, and a job that never starts counts as failed: the Mac tests run on a real Mac before each merge.
   # Each job runs every popup test; check_ran.py fails if an expected test didn't run
   # or was skipped without an entry in scripts/allowed_skips.json for that OS.
   # Worker tests. scripts/orca_testing.mjs stands in for orca/testing, which ships inside the Orca app.
@@ -46,11 +47,3 @@ jobs:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: "1"
           ASK_ME_REQUIRE_GTK: "1"
-  mac:
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: /usr/bin/python3 scripts/check_ran.py --os mac --ci --hang-after 780
-        env:
-          ASK_POPUP_HEADLESS: "1"
