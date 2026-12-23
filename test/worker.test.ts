@@ -1055,7 +1055,7 @@ test('settings turned off while Orca gets them reach Orca at the next start', { 
   }), async (handed, host, first) => {
     assert.deepEqual(first.callsOf('settings.set').map(({ key }: any) => key), ['language']) // Nothing after it.
     assert.ok(!host.callsOf('settings.set').some(({ key }: any) => key === 'language')) // Orca has it already.
-    assert.equal(handed.values.language, 'ko')
+    assert.equal(handed.values.language, undefined) // Orca took it, so it is out of PENDING.
   })
 })
 
@@ -1287,6 +1287,38 @@ test("a setting changed in Orca's settings while another is handed over is not o
     assert.deepEqual(host.callsOf('settings.set').slice(0, 3), [{ key: 'language', value: 'ko' }, { key: 'skipApps', value: 'notepad.exe' }, { key: 'focusApp', value: 'Terminal' }])
     assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['notepad'])
     assert.equal(await exists(pending), false)
+  })
+})
+
+// Ended after Orca took a value and before PENDING was removed: the next start does not give that value again,
+// though the person has since put it back to what Orca had before.
+test('a handed-over setting Orca took is not given again at the next start', { timeout: 60000 }, async () => {
+  let stop = () => {}
+  await handing(handedOver, (given) => ({
+    settings: {
+      ...given.settings,
+      set: async (key: string, value: unknown) => {
+        await given.settings.set(key, value)
+        if (key === 'language') stop() // Taken, then turned off.
+      }
+    }
+  }), async (worker, host) => {
+    stop = () => void worker.deactivate()
+    await assert.rejects(worker.request('state'), /turned off/) // Answered once the start has ended.
+    assert.deepEqual(host.callsOf('settings.set'), [{ key: 'language', value: 'ko' }])
+    const left = JSON.parse(await readFile(pending, 'utf8'))
+    assert.deepEqual(Object.keys(left.values), ['skipApps', 'focusApp'])
+    assert.deepEqual(left.before, defaults)
+    const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults }) // language is back at its default.
+    const again = await mountWorker(main, { host: second })
+    try {
+      assert.equal(((await again.request('state')) as any).problem, '')
+      assert.deepEqual(given(second), { skipApps: 'Code.exe', focusApp: 'Terminal' })
+      assert.equal(JSON.parse(await readFile(local, 'utf8')).LANGUAGE, defaults.language)
+      assert.equal(await exists(pending), false)
+    } finally {
+      await again.deactivate()
+    }
   })
 })
 

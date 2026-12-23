@@ -461,7 +461,7 @@ export default async function activate(orca) {
     } catch (error) {
       orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place`)
       const { values } = await bridge('form')
-      return values ? { values, from: 'ask-popup.local.json' } : null
+      return values ? { values, from: 'ask-popup.local.json', standIn: true } : null
     }
   }
 
@@ -543,13 +543,22 @@ export default async function activate(orca) {
         const current = await orca.settings.get()
         if (off()) return
         if (!unchanged(current, key)) continue
+        let taken = true
         try {
           await orca.settings.set(key, value)
         } catch (error) {
           // Refused by Orca (too long for it, say): Orca keeps its own, which applySettings saves. Failed because
           // the plugin was turned off, it is given again at the next start.
+          taken = false
           if (off()) return
           orca.log(`settings: ${key} from ${pending.from} was not taken: ${error.message}`)
+        }
+        if (taken && !pending.standIn) {
+          // Orca has it: out of PENDING, so that a start after this one ended does not give it again, even once it is
+          // back at what Orca had before. Ended between the two, or not written, the next start compares it again.
+          delete pending.values[key]
+          await writeWhole(PENDING, JSON.stringify(pending)).catch((error) =>
+            orca.log(`settings: ${PENDING} could not be written (${error.message}), so ${key} may be given again at the next start`))
         }
         if (off()) return
       }
