@@ -58,6 +58,8 @@ const until = async (ok: () => boolean | Promise<boolean>) => {
   throw new Error('timed out')
 }
 const exists = (p: string) => access(p).then(() => true, () => false)
+// The process id of a program that has ended: one this test ran, not a number that may be a running program's.
+const endedPid = childProcess.spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid!
 // The worker, given an `orca` whose settings are the host's with `swap`'s methods in their place: orca/testing's
 // host has no host.settings to swap (only scripts/orca_testing.mjs has) and freezes the `orca` it passes.
 // `seen` gets that `orca`, so a test can read and change Orca's settings the way the worker does.
@@ -163,7 +165,7 @@ test('settings, hooks and the history', { ...windows, timeout: 90000 }, async ()
     await worker.command('askPopup.show')
     assert.ok(await exists(join(live, 'x.open')))
     // Its process died: the entry and the fold mark go.
-    await writeFile(join(live, 'x.json'), JSON.stringify({ ...entry, pid: 999999 }))
+    await writeFile(join(live, 'x.json'), JSON.stringify({ ...entry, pid: endedPid }))
     await until(async () => !(await exists(join(live, 'x.json'))) && !(await exists(join(live, 'x.min'))))
 
     const back: any = await worker.request('uninstall')
@@ -191,9 +193,9 @@ test('dead popup clears all markers without touching live or reopened sessions',
     await writeFile(join(live, `${id}.json`), JSON.stringify({ id, pid, created: Date.now() / 1000 }))
     for (const ext of flags.slice(1)) await writeFile(join(live, `${id}.${ext}`), '1')
   }
-  await write('dead', 999999)
+  await write('dead', endedPid)
   await write('live', process.pid)
-  await write('reopened', 999999)
+  await write('reopened', endedPid)
   await writeFile(join(live, 'reopened.json'), JSON.stringify({ id: 'reopened', pid: process.pid, created: Date.now() / 1000 }))
   try {
     const found = await main.readOpen()
@@ -217,7 +219,7 @@ test('a popup restarted during stale cleanup keeps its new files', { ...windows,
   const ready = join(live, `${id}.ready`)
   const release = join(live, `${id}.release`)
   await mkdir(live, { recursive: true })
-  await writeFile(join(live, `${id}.json`), JSON.stringify({ id, pid: 999999, created: 1 }))
+  await writeFile(join(live, `${id}.json`), JSON.stringify({ id, pid: endedPid, created: 1 }))
   for (const ext of flags.slice(1)) await writeFile(join(live, `${id}.${ext}`), 'old')
   const script = `import pathlib, sys, time, live
 sid, ready, release, owner = sys.argv[1:]
@@ -1045,6 +1047,59 @@ test("a start trying a held file again puts nothing in place over a later start'
 
 test('a start trying a held file again is not stopped by a later start that fails before putting its files in place', { timeout: 60000 }, () => retryingUnderLater(true))
 
+// Another Orca's start (another process, still running: this test's parent stands for it) leaves its marks while an earlier
+// start here, turned off, is still putting files in place: that start stops for it, and neither it nor a later start in
+// this process removes the other process's marks. Time stands still for the earlier start, as in overLaterCopy.
+test("another process's start stops an earlier start here, and its marks are left to it", { timeout: 60000 }, async () => {
+  let thaw = () => {}
+  const real = main.appFiles.rename
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
+  let held = 0
+  const placed: string[] = []
+  main.appFiles.rename = async (from: string, to: string) => {
+    held++
+    if (held === 1 || !(await Promise.race([gate.then(() => true), sleep(0).then(() => false)]))) {
+      throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    }
+    await real(from, to)
+    placed.push(basename(to))
+  }
+  const theirs = ['start', 'placing'].map((kind) => join(app, `copy.${process.ppid}-0a1b2c3d.${kind}`))
+  undo.push(async () => {
+    for (const file of theirs) await rm(file, { force: true })
+  })
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => held > 0)
+      thaw = freezeClock()
+    } finally {
+      await worker.deactivate()
+    }
+    await until(() => held > 1) // Trying the held file again after it was turned off (placeRest).
+    for (const file of theirs) await writeFile(file, '') // Its start, then its files taking their real names.
+    await until(async () => (await leftovers()).length === 0) // Stopped: its temporary files are gone.
+    release()
+    await sleep(500)
+    assert.deepEqual(placed, [])
+    thaw()
+    main.appFiles.rename = real
+    const later = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      assert.equal(((await later.request('state')) as any).problem, '')
+    } finally {
+      await later.deactivate()
+    }
+    for (const file of theirs) assert.equal(await exists(file), true, file)
+  } finally {
+    thaw()
+    release()
+    main.appFiles.rename = real
+  }
+})
+
 // A file still held after the plugin is turned off stays old next to new ones until the next start: the log says so.
 test('files a stopped copy could not put in place are logged', { timeout: 60000 }, async () => {
   const names = await appNames()
@@ -1117,7 +1172,7 @@ test("another start's cleanup leaves this start's temporary files alone", { time
 test('temporary files left by workers that no longer run are removed, not those of running ones', { timeout: 60000 }, async () => {
   await mkdir(app, { recursive: true })
   const name = (tag: string) => join(app, `ask_popup.py.${tag}.part`)
-  const dead = name('999999-0a1b2c3d')
+  const dead = name(`${endedPid}-0a1b2c3d`)
   const running = name(`${process.ppid}-0a1b2c3d`) // Another worker, still running.
   const mine = name(`${process.pid}-0a1b2c3d`) // An earlier start in this process: it removes its own.
   const fresh = join(app, 'ask_popup.py.part') // An earlier version's, maybe still copying.
@@ -1141,7 +1196,7 @@ test('temporary files left by workers that no longer run are removed, not those 
 // this process's newest start keeps one.
 test('start marks of workers that no longer run are removed, and of this one only the newest stays', { timeout: 60000 }, async () => {
   await mkdir(app, { recursive: true })
-  const dead = join(app, 'copy.999999-0a1b2c3d.start')
+  const dead = join(app, `copy.${endedPid}-0a1b2c3d.start`)
   const running = join(app, `copy.${process.ppid}-0a1b2c3d.start`) // Another worker, still running.
   for (const file of [dead, running]) await writeFile(file, '')
   const marks = async () => (await readdir(app)).filter((name) => name.startsWith(`copy.${process.pid}-`))
@@ -1463,11 +1518,13 @@ const given = (host: any) => Object.fromEntries(host.callsOf('settings.set').map
 // bridge init on its own, as a start runs it: what is on disk when the worker ends as soon as init has
 // answered, before it reads the answer (orca/testing's deactivate does not end the worker, so it is not used).
 function initAlone() {
+  const failed: string[] = []
   for (const [command, ...args] of main.pythonCandidates()) {
     const ran = childProcess.spawnSync(command, [...args, 'plugin_bridge.py', 'init'], { cwd: app, input: '{}', encoding: 'utf8' })
     if (!ran.error && ran.status === 0) return JSON.parse(ran.stdout) // Not started, or failed (too old, say): the next one.
+    failed.push(`${command}: ${ran.error?.message ?? `exit ${ran.status}: ${ran.stderr.trim().split('\n').at(-1)}`}`)
   }
-  throw new Error('no Python')
+  throw new Error(`bridge init ran with no Python (${failed.join('; ')})`)
 }
 
 test('settings init took reach Orca although the worker ended as soon as init answered', { timeout: 60000 }, async () => {
@@ -1525,9 +1582,6 @@ for (const [what, text] of [['empty', ''], ['cut off', '{"values": {"language": 
 // `refuse`, given each key Orca is to get, stands for it, and may turn the plugin off with `off`.
 async function refused(refuse: (key: string, off: () => void) => void, test: (worker: any, host: any, logs: string[]) => Promise<void>) {
   const saved = await readFile(local).catch(() => null)
-  await mkdir(app, { recursive: true })
-  await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
-  await writeFile(pending, JSON.stringify({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: defaults }))
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
   const logs: string[] = []
   let worker: any
@@ -1546,6 +1600,9 @@ async function refused(refuse: (key: string, off: () => void) => void, test: (wo
     })
   }
   try {
+    await mkdir(app, { recursive: true })
+    await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+    await writeFile(pending, JSON.stringify({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: defaults }))
     worker = await mountWorker(module, { host })
     await test(worker, host, logs)
   } finally {
@@ -1588,15 +1645,15 @@ test('a handed-over setting that failed because the plugin was turned off is giv
 const handedOver = { values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: defaults }
 async function handing(file: object | null, wrap: (given: any) => object, test: (worker: any, host: any, logs: string[]) => Promise<void>, settings: object = defaults, keepStoodIn = false) {
   const saved = await readFile(local).catch(() => null)
-  await mkdir(app, { recursive: true })
-  await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
-  if (file) await writeFile(pending, JSON.stringify(file))
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings })
   const logs: string[] = []
   const running: Promise<unknown>[] = []
   const bridge = bridged((_, child) => void running.push(ended(child)))
   let worker: any
   try {
+    await mkdir(app, { recursive: true })
+    await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+    if (file) await writeFile(pending, JSON.stringify(file))
     worker = await mountWorker({ ...main, default: (given: any) => main.default({ ...given, log: (line: string) => void logs.push(line), ...wrap(given) }) }, { host })
     await test(worker, host, logs)
   } finally {
@@ -1814,6 +1871,20 @@ test('a PENDING that cannot be read has the local file stand in for it once, not
   }, { ...defaults, skipApps: 'Code.exe' })
 })
 
+// As above, with the system itself refusing to read the file (EACCES; EBUSY on Windows while another process holds it).
+for (const code of ['EACCES', 'EBUSY']) {
+  test(`a PENDING the system refuses to read (${code}) is named in the log and kept, and the start goes on`, { timeout: 60000 }, async () => {
+    const read = fsp.readFile
+    refuseFs((call, to) => call === 'readFile' && to === pending && code)
+    await handing(handedOver, () => ({}), async (worker, host, logs) => {
+      assert.equal(((await worker.request('state')) as any).problem, '')
+      assert.equal(logs.filter((line) => line.includes(pending) && line.includes(code)).length, 1, logs.join('\n'))
+      assert.deepEqual([given(host).language, given(host).skipApps], ['ko', 'Code.exe'])
+      assert.deepEqual(JSON.parse(await read(pending, 'utf8')), handedOver) // Kept as it was.
+    })
+  })
+}
+
 // APP is shared by every Orca profile: PENDING says which one it is for, from init's own write on, and another
 // profile's worker neither gives it to its Orca nor removes it.
 test('settings init took say which Orca profile they are for', { timeout: 60000 }, async () => {
@@ -1904,7 +1975,7 @@ async function stopAt(when: { get?: boolean, action?: string }, never: string[])
   const live = join(app, 'live')
   await mkdir(live, { recursive: true })
   const dead = join(live, 'off-check.json')
-  await writeFile(dead, JSON.stringify({ id: 'off-check', pid: 999999, created: 1 }))
+  await writeFile(dead, JSON.stringify({ id: 'off-check', pid: endedPid, created: 1 }))
   let worker: any
   let stopped = false
   let after: string[] | null = null
@@ -1974,7 +2045,7 @@ test('turning the plugin off while the popups are read sends the panel nothing a
     worker = await mountWorker(module, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
     assert.equal(((await worker.request('state')) as any).problem, '')
     await writeFile(added, JSON.stringify({ who: 'test', text: 'post check', created: 1 })) // A new popup in the history...
-    await writeFile(dead, JSON.stringify({ id: 'post-check', pid: 999999, created: 1 })) // ...and one whose hook is gone, for prune.
+    await writeFile(dead, JSON.stringify({ id: 'post-check', pid: endedPid, created: 1 })) // ...and one whose hook is gone, for prune.
     await until(() => stopped)
     await sleep(1000)
     assert.ok(posts.length > 0, 'nothing was sent before')
