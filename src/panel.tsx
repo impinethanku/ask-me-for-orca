@@ -195,7 +195,7 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
       </Stack></Box>
       {group('skipGroup', <>
         <Field label={t.skipApps} description={t.appsHelp} error={f.errors.skipApps}>
-          <Stack gap="xs">
+          <Stack gap="sm">
             <Textarea label={t.skipApps} labelHidden rows={3} value={v.skipApps} invalid={!!f.errors.skipApps} onChange={(x) => put('skipApps', x)} />
             {f.apps.length ? (
               <Select label={t.addApp} labelHidden value="" placeholder={t.addApp} onChange={addApp}
@@ -221,7 +221,7 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
       <Box paddingX="sm"><Stack gap="md">
         <Separator />
         {f.error ? <Callout tone="danger" title={t.saveFailed}>{f.error}</Callout> : null}
-        <Row gap="xs">
+        <Row gap="sm">
           <Button size="sm" variant="solid" tone="accent" disabled={read(busy)} onPress={save}>{t.save}</Button>
           <Button size="sm" variant="ghost" disabled={read(busy)} onPress={() => { set(form, null); set(asking, false) }}>{t.cancel}</Button>
         </Row>

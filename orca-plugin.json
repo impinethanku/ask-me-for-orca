@@ -87,7 +87,7 @@
       },
       {
         "key": "skipApps",
-        "title": "No popup while using these apps",
+        "title": "No popup while in these apps",
         "description": "One per line, such as Code. Questions that arrive while one of them is in front stay in Orca. For Orca itself, use the setting above.",
         "type": "string",
         "multiline": true,

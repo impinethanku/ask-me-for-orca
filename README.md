@@ -178,7 +178,7 @@ On Windows the popup uses the WebView2 runtime, and without it a plain Windows w
 <details>
 <summary><b>Remove it</b></summary>
 
-1. In the panel, press **Settings**, then **Disconnect from Claude Code**. This takes the four hooks out. If **Answer OpenCode in the popup** is on, turn it off too.
+1. In the panel, press **Settings**, then **Disconnect Claude Code**. This takes the four hooks out. If **Answer OpenCode in the popup** is on, turn it off too.
 2. Remove the plugin in Orca Settings → Plugins.
 3. Delete `~/.ask-popup-orca`.
 
