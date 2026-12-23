@@ -863,8 +863,10 @@ const overLaterCopy = async (later: () => unknown = () => {}) => {
     await real(from, to)
     placed.push(`${tag === first ? 'old' : 'new'} ${basename(to)}`)
   }
+  const logs: string[] = []
+  const logged = { ...main, default: (given: any) => main.default({ ...given, log: (line: string) => void logs.push(line) }) }
   try {
-    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    const worker = await mountWorker(logged, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
     try {
       await until(() => held > 0)
       await later()
@@ -882,6 +884,7 @@ const overLaterCopy = async (later: () => unknown = () => {}) => {
       assert.ok(tries > 1, String(tries)) // The earlier start was still trying when the later one had copied.
       assert.deepEqual(placed.filter((step) => step.startsWith('old')), [])
       assert.deepEqual(await leftovers(), [])
+      assert.equal(logs.filter((line) => line.includes('a later start is putting its files')).length, 1, logs.join('\n'))
     } finally {
       await second.deactivate()
     }
@@ -898,6 +901,79 @@ test("a start turned off while a file is held puts nothing in place over a later
 // can't be written over by rename (EPERM). The later start's mark is left all the same.
 test("a later start's mark is left while a file there can't be written over, and the earlier start stops for it", { timeout: 60000 }, () =>
   overLaterCopy(() => refuseFs(async (call, to) => call === 'rename' && startFile(to) && await exists(to))))
+
+// A later start leaves its mark, then fails before any of its files takes its real name (its copy fails here; turned off
+// or ended does the same): nothing would put its files in place, so the earlier start, turned off while a file is held,
+// still puts all of its own there. Time stands still for the earlier start, as in overLaterCopy.
+test('a later start that fails before putting its files in place does not stop the earlier one', { timeout: 60000 }, async () => {
+  const names = await appNames()
+  const now = Date.now
+  undo.push(() => (Date.now = now))
+  const real = { ...main.appFiles }
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  undo.push(() => release())
+  let held = 0
+  const placed: string[] = []
+  main.appFiles.rename = async (from: string, to: string) => {
+    held++
+    if (held === 1 || !(await Promise.race([gate.then(() => true), sleep(0).then(() => false)]))) {
+      throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    }
+    await real.rename(from, to)
+    placed.push(basename(to))
+  }
+  try {
+    const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => held > 0)
+      const frozen = Date.now()
+      Date.now = () => frozen
+    } finally {
+      await worker.deactivate() // While copyApp waits to try again: the held file is tried again until it is let go.
+    }
+    main.appFiles.cp = async () => {
+      throw Object.assign(new Error('ENOENT: made up for the test'), { code: 'ENOENT' })
+    }
+    const second = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      assert.match(((await second.request('state')) as any).problem, /^ENOENT/)
+    } finally {
+      await second.deactivate()
+    }
+    const tries = held
+    release()
+    await until(() => placed.length === names.length)
+    assert.ok(tries > 1, String(tries)) // The earlier start was still trying when the later one failed.
+    assert.deepEqual(await leftovers(), [])
+  } finally {
+    Date.now = now
+    release()
+    Object.assign(main.appFiles, real)
+  }
+})
+
+// A file still held after the plugin is turned off stays old next to new ones until the next start: the log says so.
+test('files a stopped copy could not put in place are logged', { timeout: 60000 }, async () => {
+  const names = await appNames()
+  const files = heldRename(Infinity)
+  const logs: string[] = []
+  try {
+    const worker = await mountWorker({ ...main, default: (given: any) => main.default({ ...given, log: (line: string) => void logs.push(line) }) },
+      { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    try {
+      await until(() => files.tries.size > 0)
+    } finally {
+      await worker.deactivate()
+    }
+    await until(() => files.placed.length === names.length - 1)
+    await until(() => logs.some((line) => line.includes('could not be put')))
+    const held = [...files.tries.keys()][0]
+    assert.deepEqual(logs.filter((line) => line.includes('could not be put') && line.includes(held)).length, 1, logs.join('\n'))
+  } finally {
+    files.restore()
+  }
+})
 
 // A worker turned off, or another Orca, cleans up its temporary files while a new start copies to the same folder.
 test("another start's cleanup leaves this start's temporary files alone", { timeout: 60000 }, async () => {

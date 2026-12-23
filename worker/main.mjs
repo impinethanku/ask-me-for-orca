@@ -159,14 +159,15 @@ const partOf = (copy, name) => join(APP, `${name}.${copy.tag}.part`)
 const PART = /\.(\d+)-[0-9a-f]+\.part$/
 // `<name>.part`, from versions before the token, says no process: it is left alone while a copy may still use it.
 const OLD_PART_MS = 10 * 60 * 1000
-// Each start leaves an empty file of its own in APP, `copy.<token>.start`, so that a stopped copy puts no more files in
-// place once a later one has started, in this worker or another Orca's (placeRest). Marks are only ever made new, never
-// written over: a start looking at them, or an antivirus or another process holding one, can't keep a later start's
-// mark from being left. A start removes its own process's previous mark once its own is there, and clearParts those of
-// processes that no longer run.
-const MARK = /^copy\.(\d+)-[0-9a-f]+\.start$/
-const markOf = (copy) => `copy.${copy.tag}.start`
-let lastMark = '' // The mark of this process's previous start.
+// Each start leaves an empty file of its own in APP, `copy.<token>.start`, and another, `copy.<token>.placing`, just
+// before its files start taking their real names: a stopped copy puts no more files in place once a later start is
+// putting its own there, in this worker or another Orca's (placeRest). A later start that fails or is turned off
+// before that leaves no `.placing`, so it stops no one. Marks are only ever made new, never written over: a start
+// looking at them, or an antivirus or another process holding one, can't keep a later start's mark from being left.
+// Once its `.placing` is there, a start removes its own `.start` and the marks of its own process's earlier starts,
+// and clearParts those of processes that no longer run.
+const MARK = /^copy\.((\d+)-[0-9a-f]+)\.(start|placing)$/
+const markOf = (copy, kind = 'start') => `copy.${copy.tag}.${kind}`
 
 /**
  * Removes the temporary files and start marks a worker that no longer runs left in APP (ended while copying, say).
@@ -177,7 +178,7 @@ async function clearParts() {
     const mark = MARK.exec(name)
     if (!mark && !name.endsWith('.part')) continue
     const file = join(APP, name)
-    const pid = Number((mark ?? PART.exec(name))?.[1])
+    const pid = Number(mark ? mark[2] : PART.exec(name)?.[1])
     const left = pid ? pid !== process.pid && !alive(pid)
       : await stat(file).then((found) => Date.now() - found.mtimeMs > OLD_PART_MS, () => false)
     if (left) await rm(file, { recursive: true, force: true }).catch(() => {})
@@ -207,6 +208,7 @@ async function copyOnce(copy, signal) {
     copy.ready.add(name)
     signal.throwIfAborted()
   }
+  await leaveMark(copy, 'placing')
   copy.placing = true
   for (const name of names) {
     if (copy.done.has(name)) continue
@@ -223,25 +225,44 @@ async function copyOnce(copy, signal) {
 export const copyAgain = (error, platform = process.platform) =>
   error.code === 'EBUSY' || (platform === 'win32' && (error.code === 'EPERM' || error.code === 'EACCES'))
 
-/** Whether a start that began after this one has left its mark (see MARK). */
-const laterStart = (copy) => copy.before !== null && readdir(APP).then((names) =>
-  names.some((name) => MARK.test(name) && name !== markOf(copy) && !copy.before.has(name)), () => false)
+/**
+ * Leaves this start's mark of that kind (see MARK). Once its `.placing` is there, every earlier start sees it, so its own
+ * `.start` and the marks of this process's earlier starts (those there when it started) go: they stop no one any more.
+ */
+async function leaveMark(copy, kind) {
+  if (!(await writeFile(join(APP, markOf(copy, kind)), '', { flag: 'wx' }).then(() => true, () => false))) return false
+  if (kind !== 'placing') return true
+  const earlier = [...(copy.before ?? [])].filter((tag) => tag.startsWith(`${process.pid}-`) && tag !== copy.tag)
+  for (const name of [markOf(copy), ...earlier.flatMap((tag) => [`copy.${tag}.start`, `copy.${tag}.placing`])]) {
+    await rm(join(APP, name), { force: true }).catch(() => {})
+  }
+  return true
+}
+
+/** Whether a start that began after this one is putting its files in place (see MARK). */
+const laterStart = (copy) => copy.before !== null && readdir(APP).then((names) => names.some((name) => {
+  const [, tag, , kind] = MARK.exec(name) ?? []
+  return kind === 'placing' && tag !== copy.tag && !copy.before.has(tag)
+}), () => false)
 
 /**
  * Puts in place the files copied but not yet in place, when the copy stopped while files were taking their
  * real names. A held file (copyAgain) is tried again until PLACE_MS has passed; then, or after any other
  * error, that file keeps its old version and the next ones are still put in place. It stops at once when a
- * later start has left its mark (laterStart), and only then.
+ * later start is putting its own files in place (laterStart), and only then. Files left out are logged: old and
+ * new ones are mixed until the next start, or until that later start has put its own in place.
  */
-async function placeRest(copy) {
+async function placeRest(copy, log) {
   const until = Date.now() + PLACE_MS
+  let later = false
   for (const name of [...copy.ready]) {
     for (;;) {
       // A later start's copy may already be in place, and its files are newer: this one stops, and its temporary
       // files are removed. A later start is one whose mark was not there when this one started (copyApp), so no
       // clock is used. One that started between this look and the rename can still be overwritten. Not able to
       // tell (APP could not be read, at the start or now), this one puts its files in place.
-      if (await laterStart(copy)) return
+      later ||= await laterStart(copy)
+      if (later) break
       try {
         await appFiles.rename(partOf(copy, name), join(APP, name))
         copy.ready.delete(name)
@@ -252,6 +273,11 @@ async function placeRest(copy) {
         await wait(COPY_WAIT_MS)
       }
     }
+    if (later) break
+  }
+  if (copy.ready.size) {
+    log(later ? `copy: a later start is putting its files in ${APP}, so ${copy.ready.size} of this start's were left out`
+      : `copy: ${copy.ready.size} files could not be put in ${APP} (${[...copy.ready].join(', ')}), so old and new files are mixed until the next start`)
   }
 }
 
@@ -264,18 +290,15 @@ async function placeRest(copy) {
  * not yet in place if Orca ends the worker before then; the next start copies all of them again. So do the
  * files left when a later start's mark stops placeRest, if that start does not put its own in place.
  */
-async function copyApp(signal) {
+async function copyApp(signal, log) {
   const copy = { done: new Set(), ready: new Set(), placing: false, tag: `${process.pid}-${randomBytes(4).toString('hex')}`, before: null }
   await mkdir(APP, { recursive: true })
   // Its own mark first, then the marks already there: those are the earlier starts'. Two starts that leave their marks
   // at the same moment may each count the other's as earlier, and then neither stops for the other, as without marks.
   // Not left (APP not writable, say), an earlier start that is still putting files in place does not see this one;
   // this one still puts all its own files in place.
-  if (await writeFile(join(APP, markOf(copy)), '', { flag: 'wx' }).then(() => true, () => false)) {
-    if (lastMark) await rm(join(APP, lastMark), { force: true }).catch(() => {})
-    lastMark = markOf(copy)
-  }
-  copy.before = await readdir(APP).then((names) => new Set(names.filter((name) => MARK.test(name))), () => null)
+  await leaveMark(copy, 'start')
+  copy.before = await readdir(APP).then((names) => new Set(names.map((name) => MARK.exec(name)?.[1]).filter(Boolean)), () => null)
   await clearParts()
   try {
     for (let tries = 1; ; tries++) {
@@ -288,7 +311,7 @@ async function copyApp(signal) {
       await wait(COPY_WAIT_MS, undefined, { signal })
     }
   } catch (error) {
-    if (copy.placing) await placeRest(copy)
+    if (copy.placing) await placeRest(copy, log)
     for (const name of copy.ready) await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
     throw error
   }
@@ -637,7 +660,7 @@ export default async function activate(orca) {
     if (off()) return
     const beating = setInterval(() => void beat().catch((error) => orca.log(`alive: ${error.message}`)), BEAT_MS)
     stops.push(() => clearInterval(beating), watchForRemoval)
-    await copyApp(quit.signal)
+    await copyApp(quit.signal, (line) => orca.log(line))
     if (off()) return
     // The agents' hooks tell the user once after each plugin start that popups can't open (ask_popup.py NO_X11_MARK),
     // and the panel starts again from this worker's own DISPLAY.
