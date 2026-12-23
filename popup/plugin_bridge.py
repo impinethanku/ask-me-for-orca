@@ -78,6 +78,9 @@ def init(_):
             except (OSError, ValueError):
                 continue
             handed = {"values": to_plugin(config), "from": str(source.parent)}
+            # Which Orca profile they are for: the folder is shared, and the worker of another profile leaves them alone.
+            if os.environ.get("ORCA_USER_DATA_PATH"):
+                handed["profile"] = os.environ["ORCA_USER_DATA_PATH"]
             # Once the local file is there, no later init takes these again: so they are on disk first, for the
             # worker to give Orca even if it ends before it reads this answer. Not written, nothing is saved.
             write_pending(handed)

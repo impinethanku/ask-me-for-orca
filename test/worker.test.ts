@@ -1335,6 +1335,39 @@ test('a PENDING that cannot be read is named in the log and kept, and the start 
   })
 })
 
+// APP is shared by every Orca profile: PENDING says which one it is for, from init's own write on, and another
+// profile's worker neither gives it to its Orca nor removes it.
+test('settings init took say which Orca profile they are for', { timeout: 60000 }, async () => {
+  await starts(async (start) => {
+    await start() // So that the app is there.
+    await rm(local, { force: true })
+    await rm(pending, { force: true })
+    initAlone()
+    assert.equal(JSON.parse(await readFile(pending, 'utf8')).profile, process.env.ORCA_USER_DATA_PATH)
+  })
+  await handOver((_, off) => ({
+    module: withSettings((settings) => ({
+      set: async (...args: any[]) => {
+        await settings.set(...args)
+        off() // After the first value, once the worker has written PENDING again with what Orca had.
+      }
+    }))
+  }), async (handed) => {
+    assert.deepEqual(handed.before, defaults)
+    assert.equal(handed.profile, process.env.ORCA_USER_DATA_PATH)
+  })
+})
+
+test("another Orca profile's PENDING is neither given nor removed", { timeout: 60000 }, async () => {
+  const theirs = { ...handedOver, profile: join(dir, 'other-orca') }
+  await handing(theirs, () => ({}), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set'), [])
+    assert.equal(logs.filter((line) => line.includes(pending) && line.includes(theirs.profile)).length, 1, logs.join('\n'))
+    assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), theirs)
+  })
+})
+
 // Turned off when Orca's settings are read (applySettings) or when a bridge action starts: then none of the
 // actions in `never` runs, and no watcher or timer is started. A popup entry whose process is gone makes
 // refresh run the bridge's prune.

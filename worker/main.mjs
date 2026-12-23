@@ -463,11 +463,20 @@ export default async function activate(orca) {
       if (error.code === 'ENOENT') return null
       return standIn(error, true)
     }
+    let found
     try {
-      return JSON.parse(text)
+      found = JSON.parse(text)
     } catch (error) {
       return standIn(error, false)
     }
+    // APP is shared by every Orca profile: one written for another profile is left, neither given nor removed, for
+    // that profile's next start. Without a profile on either side (written by an older version, say), it is taken.
+    const profile = process.env.ORCA_USER_DATA_PATH
+    if (found?.profile && profile && found.profile !== profile) {
+      orca.log(`settings: ${PENDING} is for another Orca profile (${found.profile}), so it is left for that one`)
+      return null
+    }
+    return found
   }
   async function standIn(error, kept) {
     orca.log(`settings: ${PENDING} could not be read (${error.message}), so ask-popup.local.json is given to Orca in its place`)
@@ -536,7 +545,7 @@ export default async function activate(orca) {
     const started = await bridge('init')
     if (started.error) throw new Error(`settings: ${started.error}`)
     if (off()) return
-    const pending = started.values ? { values: started.values, from: started.from } : await readPending()
+    const pending = started.values ? { values: started.values, from: started.from, profile: started.profile } : await readPending()
     if (pending?.values) {
       const now = await orca.settings.get()
       if (off()) return
