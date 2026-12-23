@@ -2070,6 +2070,56 @@ for (const code of ['EACCES', 'EBUSY']) {
   })
 }
 
+// The local file stands in for a broken PENDING (not JSON), and the start is turned off right after the first value is
+// given, so STOOD_IN keeps the rest. `next` then runs with what Orca has by then.
+const standInLeft = async (next: (settings: object) => Promise<void>) => {
+  const saved = await readFile(local).catch(() => null)
+  try {
+    await mkdir(app, { recursive: true })
+    await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
+    await writeFile(pending, '{"values": {"language":')
+    const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
+    let worker: any
+    worker = await mountWorker(withSettings((settings) => ({
+      set: async (key: string, value: unknown) => { await settings.set(key, value); void worker.deactivate() }
+    })), { host })
+    await worker.request('state').catch(() => {}) // Refused as turned off, once the start has ended.
+    assert.deepEqual([given(host).language, given(host).skipApps], ['ko', undefined])
+    assert.equal(JSON.parse(await readFile(stoodIn, 'utf8')).values.skipApps, 'Code.exe') // Not given yet.
+    await next({ ...defaults, ...given(host) })
+  } finally {
+    await rm(pending, { force: true })
+    await rm(stoodIn, { force: true })
+    if (saved) await writeFile(local, saved)
+    else await rm(local, { force: true })
+  }
+}
+const startOnce = async (settings: object) => {
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings })
+  const worker = await mountWorker(main, { host })
+  try {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+  } finally {
+    await worker.deactivate()
+  }
+  return given(host)
+}
+
+// The system refuses once to read a STOOD_IN that still holds values (busy, say): that start gives nothing and keeps it,
+// PENDING too, and the next start that can read it gives the rest.
+for (const code of ['EBUSY', 'EPERM']) {
+  test(`a STOOD_IN with values left that the system refuses to read once (${code}) is kept for the next start`, { timeout: 60000 }, () => standInLeft(async (settings) => {
+    let refused = 0
+    const restore = refuseFs((call, to) => call === 'readFile' && to === stoodIn && !refused++ && code)
+    assert.deepEqual(await startOnce(settings), {})
+    restore()
+    assert.equal(refused > 0, true)
+    assert.deepEqual([await exists(pending), await exists(stoodIn)], [true, true])
+    assert.equal((await startOnce(settings)).skipApps, 'Code.exe')
+    assert.deepEqual([await exists(pending), await exists(stoodIn)], [false, false])
+  }))
+}
+
 // APP is shared by every Orca profile: PENDING says which one it is for, from init's own write on, and another
 // profile's worker neither gives it to its Orca nor removes it.
 test('settings init took say which Orca profile they are for', { timeout: 60000 }, async () => {

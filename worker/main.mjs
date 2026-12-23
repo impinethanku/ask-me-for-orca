@@ -616,10 +616,16 @@ export default async function activate(orca) {
   // to its default in Orca's settings since, so nothing is given. Not written, nothing is given, as the person's
   // values come first, and a PENDING that can't be read is kept for a later start to stand in for. What the PENDING
   // holds is still given once a start can read it. `values` is empty when nothing is given, so that one cut off is
-  // removed. A STOOD_IN that can't be read (the empty one of versions before this, say) gives nothing either.
+  // removed. A STOOD_IN that holds no values (the empty one of versions before this, or one that is not JSON) gives
+  // nothing either. One the system refused (busy, say) gives nothing at this start and is kept, PENDING too, as it may
+  // still hold values not given yet: the next start that can read it gives them.
   async function standIn(error, kept) {
     const unread = { values: {}, from: 'ask-popup.local.json', standIn: true, kept }
-    const left = await readFile(STOOD_IN, 'utf8').then((text) => text, (failed) => failed.code === 'ENOENT' ? null : '')
+    const left = await readFile(STOOD_IN, 'utf8').then((text) => text, (failed) => failed.code === 'ENOENT' ? null : failed)
+    if (left !== null && typeof left !== 'string') {
+      orca.log(`settings: ${PENDING} could not be read (${error.message}), nor ${STOOD_IN} (${left.message}), so nothing is given and both are kept for the next start`)
+      return null
+    }
     if (left !== null) {
       let rest = {}
       try {
