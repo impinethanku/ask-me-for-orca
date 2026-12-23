@@ -194,7 +194,7 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
         <Separator />
       </Stack></Box>
       {group('skipGroup', <>
-        <Field label={t.skipApps} description={t.onePerLine} error={f.errors.skipApps}>
+        <Field label={t.skipApps} description={t.appsHelp} error={f.errors.skipApps}>
           <Stack gap="xs">
             <Textarea label={t.skipApps} labelHidden rows={3} value={v.skipApps} invalid={!!f.errors.skipApps} onChange={(x) => put('skipApps', x)} />
             {f.apps.length ? (
