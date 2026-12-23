@@ -40,6 +40,9 @@ const COPY_WAIT_MS = 250
 // plugin is turned off or the copy fails: short, as Orca may end the worker soon after turning it off. Measured
 // with performance.now, which setting the clock does not move.
 const PLACE_MS = 2000
+// How long a start that stopped for a later one waits for it to have put its files in place before it runs the popup's
+// Python in APP: about as long as that start can take to try its held files again and put the rest in place.
+const LATER_MS = COPY_TRIES * COPY_WAIT_MS + PLACE_MS
 // The Windows popup's WebView2 files, from Microsoft's own package on NuGet. They are not in the
 // plugin (the community marketplace takes no binary files), so the worker fetches them once and
 // keeps only files whose SHA-256 is the one written here.
@@ -168,8 +171,8 @@ const OLD_PART_MS = 10 * 60 * 1000
 // (copyOnce). Marks are only ever made new, never written over: a start looking at them, or an antivirus or another
 // process holding one, can't keep a later start's mark from being left. Once its `.placing` is there, a start removes
 // its own `.start` and the marks of its own process's earlier starts, and clearParts those of processes that no longer
-// run.
-const MARK = /^copy\.((\d+)-[0-9a-f]+)\.(start|placing)$/
+// run. `copy.<token>.placed` says that a start with a `.placing` is done with its files (laterPlaced).
+const MARK = /^copy\.((\d+)-[0-9a-f]+)\.(start|placing|placed)$/
 const markOf = (copy, kind = 'start') => `copy.${copy.tag}.${kind}`
 
 /**
@@ -243,10 +246,32 @@ async function leaveMark(copy, kind) {
   if (!(await writeFile(join(APP, markOf(copy, kind)), '', { flag: 'wx' }).then(() => true, () => false))) return false
   if (kind !== 'placing') return true
   const earlier = [...(copy.before ?? [])].filter((tag) => tag.startsWith(`${process.pid}-`) && tag !== copy.tag)
-  for (const name of [markOf(copy), ...earlier.flatMap((tag) => [`copy.${tag}.start`, `copy.${tag}.placing`])]) {
+  for (const name of [markOf(copy), ...earlier.flatMap((tag) => [`copy.${tag}.start`, `copy.${tag}.placing`, `copy.${tag}.placed`])]) {
     await rm(join(APP, name), { force: true }).catch(() => {})
   }
   return true
+}
+
+/**
+ * Waits, for LATER_MS at most, until every later start that is putting its files in place (laterStart) has left its
+ * `.placed`, which it leaves once it is done with them however that went (copyApp), or its process no longer runs.
+ * Turned off meanwhile, it stops at once. Not done by then (still trying a held file, or its `.placed` could not be
+ * left), the start goes on and says so: the files may then be mixed, as they were before this wait.
+ */
+async function laterPlaced(copy, signal, log) {
+  const until = performance.now() + LATER_MS
+  for (;;) {
+    const names = await readdir(APP).catch(() => null)
+    if (!names || copy.before === null) return
+    const placing = names.some((name) => {
+      const [, tag, pid, kind] = MARK.exec(name) ?? []
+      return kind === 'placing' && tag !== copy.tag && !copy.before.has(tag) && !names.includes(`copy.${tag}.placed`) &&
+        (Number(pid) === process.pid || alive(Number(pid)))
+    })
+    if (!placing) return
+    if (performance.now() >= until) return void log(`copy: a later start is still putting its files in ${APP}, so this start goes on without waiting for it`)
+    await wait(COPY_WAIT_MS, undefined, { signal })
+  }
 }
 
 /** Whether a start that began after this one is putting its files in place (see MARK). */
@@ -299,8 +324,10 @@ async function placeRest(copy, log) {
  * after PLACE_MS, or one that fails for another reason, does stay old next to new ones, and so do the files
  * not yet in place if Orca ends the worker before then; the next start copies all of them again. A later start
  * that is putting its own files in place (its `.placing` mark) stops this copy before its next file, between tries
- * too, and the start goes on with that start's files; if that start then ends before it has put them all in place,
- * old and new stay mixed until the next start. Files left out are logged.
+ * too, and the start goes on with that start's files once that start is done with them (its `.placed` mark, see
+ * laterPlaced), so that the popup's Python is not run while they take their names; if that start then ends before it
+ * has put them all in place, or takes longer than LATER_MS, old and new stay mixed until the next start. Files left
+ * out are logged. Done with its own files, however that went, a start that left its `.placing` leaves its `.placed`.
  */
 async function copyApp(signal, log) {
   const copy = { done: new Set(), ready: new Set(), placing: false, tag: `${process.pid}-${randomBytes(4).toString('hex')}`, before: null }
@@ -329,11 +356,16 @@ async function copyApp(signal, log) {
     if (copy.placing) await placeRest(copy, log)
     for (const name of copy.ready) await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
     throw error
+  } finally {
+    // Done with its files, however that went: an earlier start that stopped for this one may run the popup now.
+    if (copy.placing) await leaveMark(copy, 'placed')
   }
   // Stopped for a later start that is putting its files in place: they are newer and they are all its own, so this
-  // start leaves out the rest of its own and goes on with those, as it would after that start had copied.
+  // start leaves out the rest of its own and goes on with those once that start has put them there (laterPlaced), as
+  // it would after that start had copied.
   log(`copy: a later start is putting its files in ${APP}, so ${copy.ready.size} of this start's were left out`)
   for (const name of copy.ready) await rm(partOf(copy, name), { recursive: true, force: true }).catch(() => {})
+  await laterPlaced(copy, signal, log)
 }
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex')

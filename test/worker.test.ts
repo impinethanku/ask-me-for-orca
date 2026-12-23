@@ -1106,6 +1106,62 @@ test("a start trying a held file again puts nothing in place over a later start'
 
 test('a start trying a held file again is not stopped by a later start that fails before putting its files in place', { timeout: 60000 }, () => retryingUnderLater(true))
 
+// Start A tries a held file again while start B, later, is part way through putting its files in place (held at its
+// second rename). A stops for B, and runs no Python in APP until B is done with its files: A's own `.placed` says that A
+// has stopped, and no bridge call has started by then or while B is still held.
+test('a start that stopped for a later one runs the popup only once that start has put its files in place', { timeout: 60000 }, async () => {
+  const names = await appNames()
+  const real = { ...main.appFiles }
+  const spawn = childProcess.spawn
+  let letA = () => {}
+  let letB = () => {}
+  const gateA = new Promise<void>((resolve) => (letA = resolve))
+  const gateB = new Promise<void>((resolve) => (letB = resolve))
+  undo.push(() => { letA(); letB() })
+  let first = ''
+  let aTries = 0
+  let bTries = 0
+  let bPlaced = 0
+  const order: string[] = []
+  main.appFiles.rename = async (from: string, to: string) => {
+    const tag = /\.(\d+-[0-9a-f]+)\.part$/.exec(from)![1]
+    first ||= tag
+    if (tag === first && ++aTries === 1) {
+      await gateA
+      throw Object.assign(new Error('EBUSY: made up for the test'), { code: 'EBUSY' })
+    }
+    if (tag !== first && ++bTries === 2) await gateB
+    await real.rename(from, to)
+    if (tag !== first) bPlaced++
+  }
+  const workers: any[] = []
+  const start = async () => workers.push(await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) }))
+  try {
+    await start()
+    await until(() => aTries > 0)
+    await start()
+    await until(() => bTries > 1)
+    childProcess.spawn = ((command: any, args: any, ...rest: any[]) => {
+      if (Array.isArray(args) && args.includes('plugin_bridge.py')) order.push(bPlaced === names.length ? 'bridge after B' : 'bridge before B')
+      return (spawn as any)(command, args, ...rest)
+    }) as any
+    syncBuiltinESMExports()
+    letA()
+    await until(async () => order.length > 0 || await exists(join(app, `copy.${first}.placed`)))
+    assert.deepEqual(order, [])
+    letB()
+    for (const worker of workers) assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.ok(order.length > 0 && !order.includes('bridge before B'), order.join())
+  } finally {
+    letA()
+    letB()
+    childProcess.spawn = spawn
+    syncBuiltinESMExports()
+    Object.assign(main.appFiles, real)
+    for (const worker of workers) await worker.deactivate()
+  }
+})
+
 // Another Orca's start (another process, still running: this test's parent stands for it) leaves its marks while an earlier
 // start here, turned off, is still putting files in place: that start stops for it, and neither it nor a later start in
 // this process removes the other process's marks. Time stands still for the earlier start, as in overLaterCopy.
@@ -1258,7 +1314,8 @@ test('start marks of workers that no longer run are removed, and of this one onl
   const dead = join(app, `copy.${endedPid}-0a1b2c3d.start`)
   const running = join(app, `copy.${process.ppid}-0a1b2c3d.start`) // Another worker, still running.
   for (const file of [dead, running]) await writeFile(file, '')
-  const marks = async () => (await readdir(app)).filter((name) => name.startsWith(`copy.${process.pid}-`))
+  // Each start's marks, by its token: a start that has put its files in place leaves its `.placing` and its `.placed`.
+  const marks = async () => [...new Set((await readdir(app)).filter((name) => name.startsWith(`copy.${process.pid}-`)).map((name) => name.split('.')[1]))]
   try {
     for (let i = 0; i < 2; i++) {
       const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
