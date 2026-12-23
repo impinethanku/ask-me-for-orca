@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { syncBuiltinESMExports } from 'node:module'
 import { after, afterEach } from 'node:test'
-import { basename, join } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 
 // Everything happens in a temporary folder: never the person's popup or Claude Code settings.
@@ -1525,9 +1525,58 @@ test("another Orca profile's PENDING is neither given nor removed", { timeout: 6
   await handing(theirs, () => ({}), async (worker, host, logs) => {
     assert.equal(((await worker.request('state')) as any).problem, '')
     assert.deepEqual(host.callsOf('settings.set'), [])
-    assert.equal(logs.filter((line) => line.includes(pending) && line.includes(theirs.profile)).length, 1, logs.join('\n'))
+    assert.equal(logs.filter((line) => line.includes(pending) && line.includes('other-orca')).length, 1, logs.join('\n'))
+    assert.deepEqual(logs.filter((line) => line.includes(theirs.profile)), []) // Only the profile's folder name.
     assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), theirs)
   })
+})
+
+// Without ORCA_USER_DATA_PATH the worker belongs to Orca's default profile, whose PENDING says `profile: null`.
+const withoutProfile = () => {
+  const saved = process.env.ORCA_USER_DATA_PATH
+  delete process.env.ORCA_USER_DATA_PATH
+  const restore = () => void (process.env.ORCA_USER_DATA_PATH = saved)
+  undo.push(restore)
+  return restore
+}
+const leftAlone = (file: object) => async (worker: any, host: any) => {
+  assert.equal(((await worker.request('state')) as any).problem, '')
+  assert.deepEqual(host.callsOf('settings.set'), [])
+  assert.deepEqual(JSON.parse(await readFile(pending, 'utf8')), file)
+}
+const taken = async (worker: any, host: any) => {
+  assert.equal(((await worker.request('state')) as any).problem, '')
+  assert.deepEqual(given(host), handedOver.values)
+  assert.equal(await exists(pending), false)
+}
+
+test("Orca's default profile leaves another profile's PENDING, and another profile the default profile's", { timeout: 60000 }, async () => {
+  const theirs = { ...handedOver, profile: join(dir, 'other-orca') }
+  const restore = withoutProfile()
+  try {
+    await handing(theirs, () => ({}), leftAlone(theirs))
+  } finally {
+    restore()
+  }
+  const defaultOne = { ...handedOver, profile: null }
+  await handing(defaultOne, () => ({}), leftAlone(defaultOne))
+})
+
+test('a PENDING written before profiles were noted is taken by any profile', { timeout: 60000 }, async () => {
+  await handing(handedOver, () => ({}), taken)
+  const restore = withoutProfile()
+  try {
+    await handing(handedOver, () => ({}), taken)
+  } finally {
+    restore()
+  }
+})
+
+// Windows and macOS take a path in any case; a trailing separator names the same folder on every system.
+test("this profile's PENDING is taken although its path is written with a trailing separator or in another case", { timeout: 60000 }, async () => {
+  const written = process.env.ORCA_USER_DATA_PATH + sep
+  const profile = process.platform === 'win32' || process.platform === 'darwin' ? written.toUpperCase() : written
+  await handing({ ...handedOver, profile }, () => ({}), taken)
 })
 
 // Turned off when Orca's settings are read (applySettings) or when a bridge action starts: then none of the

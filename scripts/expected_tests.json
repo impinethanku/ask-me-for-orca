@@ -3,6 +3,7 @@
  "test_ask_popup.BoardTests.test_pre_hook_output_skips_a_late_answer_to_the_previous_question",
  "test_ask_popup.BoardTests.test_stale_answers_are_ignored",
  "test_ask_popup.BridgeInitTests.test_init_saves_nothing_when_pending_cannot_be_written",
+ "test_ask_popup.BridgeInitTests.test_init_says_which_orca_profile_and_none_for_the_default_one",
  "test_ask_popup.BridgeInitTests.test_what_init_takes_is_in_pending_before_the_local_file",
  "test_ask_popup.ConfigTests.test_defaults_and_local_file",
  "test_ask_popup.ConfigTests.test_hook_status_finds_other_copies",

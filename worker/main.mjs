@@ -9,7 +9,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { watch } from 'node:fs'
 import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -423,6 +423,16 @@ async function defaults() {
   return Object.fromEntries(contributes.settings.filter((s) => s.default !== undefined).map((s) => [s.key, s.default]))
 }
 
+/**
+ * An Orca profile (ORCA_USER_DATA_PATH, or '' for the default profile, which has none) in a form that compares: a
+ * trailing separator names the same folder, and Windows and macOS take a path in any case.
+ */
+const profileKey = (path) => {
+  if (!path) return ''
+  const key = resolve(path)
+  return process.platform === 'win32' || process.platform === 'darwin' ? key.toLowerCase() : key
+}
+
 const stops = []
 
 export default async function activate(orca) {
@@ -504,10 +514,10 @@ export default async function activate(orca) {
       return standIn(error, false)
     }
     // APP is shared by every Orca profile: one written for another profile is left, neither given nor removed, for
-    // that profile's next start. Without a profile on either side (written by an older version, say), it is taken.
-    const profile = process.env.ORCA_USER_DATA_PATH
-    if (found?.profile && profile && found.profile !== profile) {
-      orca.log(`settings: ${PENDING} is for another Orca profile (${found.profile}), so it is left for that one`)
+    // that profile's next start. `profile` is null for Orca's default profile; a PENDING with no `profile` at all was
+    // written by a version before it, which did not say, and is taken by whichever profile starts.
+    if (found && typeof found === 'object' && 'profile' in found && profileKey(found.profile) !== profileKey(process.env.ORCA_USER_DATA_PATH)) {
+      orca.log(`settings: ${PENDING} is for another Orca profile (${found.profile ? `folder ${basename(found.profile)}` : 'the default one'}), so it is left for that one`)
       return null
     }
     return found
@@ -576,7 +586,7 @@ export default async function activate(orca) {
     const started = await bridge('init')
     if (started.error) throw new Error(`settings: ${started.error}`)
     if (off()) return
-    const pending = started.values ? { values: started.values, from: started.from, profile: started.profile } : await readPending()
+    const pending = started.values ? { values: started.values, from: started.from, profile: started.profile ?? null } : await readPending()
     if (pending?.values) {
       const now = await orca.settings.get()
       if (off()) return

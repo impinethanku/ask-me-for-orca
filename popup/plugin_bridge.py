@@ -77,10 +77,10 @@ def init(_):
                 config = ask_config.validate(values, ask_config.default_values())
             except (OSError, ValueError):
                 continue
-            handed = {"values": to_plugin(config), "from": str(source.parent)}
-            # Which Orca profile they are for: the folder is shared, and the worker of another profile leaves them alone.
-            if os.environ.get("ORCA_USER_DATA_PATH"):
-                handed["profile"] = os.environ["ORCA_USER_DATA_PATH"]
+            # Which Orca profile they are for (None: the default one): the folder is shared, and the worker of another
+            # profile leaves them alone. Versions before this wrote no "profile", so its being there tells them apart.
+            handed = {"values": to_plugin(config), "from": str(source.parent),
+                      "profile": os.environ.get("ORCA_USER_DATA_PATH") or None}
             # Once the local file is there, no later init takes these again: so they are on disk first, for the
             # worker to give Orca even if it ends before it reads this answer. Not written, nothing is saved.
             write_pending(handed)

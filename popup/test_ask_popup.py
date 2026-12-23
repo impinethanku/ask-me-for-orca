@@ -223,6 +223,18 @@ class BridgeInitTests(unittest.TestCase):
             self.assertEqual(json.loads(local.read_text(encoding="utf-8"))["LANGUAGE"], "ko")
             self.assertEqual(sorted(path.name for path in Path(directory, "app").iterdir()), [local.name, pending.name])
 
+    def test_init_says_which_orca_profile_and_none_for_the_default_one(self):
+        for profile in (str(Path(tempfile.gettempdir(), "orca-profile")), None):
+            with tempfile.TemporaryDirectory() as directory:
+                env = {key: value for key, value in os.environ.items() if key != "ORCA_USER_DATA_PATH"}
+                if profile:
+                    env["ORCA_USER_DATA_PATH"] = profile
+                with patch.dict(os.environ, env, clear=True):
+                    handed = self.init(directory)
+                pending = json.loads(Path(directory, "app", "orca-settings.pending.json").read_text(encoding="utf-8"))
+                self.assertIn("profile", pending)  # Present for the default profile too: versions before this wrote none.
+                self.assertEqual((handed["profile"], pending["profile"]), (profile, profile))
+
     def test_init_saves_nothing_when_pending_cannot_be_written(self):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "app", "orca-settings.pending.json").mkdir(parents=True)  # A folder in its place.
