@@ -46,9 +46,18 @@ def tab(chat):
     return {"id": orca_tab.TAB + chat, "entityId": chat, "contentType": "agent-session"}
 
 
+def layout(*group_ids):
+    """Orca's tabGroupLayouts for these groups side by side: split nodes down to one node with a groupId for each."""
+    node = {"groupId": group_ids[-1]}
+    for group_id in reversed(group_ids[:-1]):
+        node = {"type": "split", "direction": "horizontal", "first": {"groupId": group_id}, "second": node, "ratio": 0.5}
+    return node
+
+
 def make_record(folder, open_chat="chat-a", workspace=BOT, profile="default", parts=None, wal=False):
     """profiles/<profile>/profile-state.db with workspace shown and open_chat as its open tab. Another chat of the
-    same workspace and a repository workspace (whose open tab is also open_chat) are in it too."""
+    same workspace and a repository workspace (whose open tab is also open_chat) are in it too. Unless parts give
+    one, the shown workspace's layout has each of its groups on screen."""
     db = Path(folder, "profiles", profile, "profile-state.db")
     db.parent.mkdir(parents=True, exist_ok=True)
     other = REPO if workspace == BOT else BOT
@@ -65,6 +74,10 @@ def make_record(folder, open_chat="chat-a", workspace=BOT, profile="default", pa
         key("unifiedTabs", other): [tab("chat-elsewhere")],
     }
     rows.update(parts or {})
+    groups = rows.get(key("tabGroups", workspace))
+    if key("tabGroupLayouts", workspace) not in rows and isinstance(groups, list) and groups and \
+            all(isinstance(g, dict) and "id" in g for g in groups):
+        rows[key("tabGroupLayouts", workspace)] = layout(*(g["id"] for g in groups))
     connection = sqlite3.connect(db)
     try:
         if wal:
@@ -785,10 +798,81 @@ class OtherChatTests(unittest.TestCase):
         make_record(self.orca, "chat-a")
         self.assertEqual(self.shown(), [False] * 4)
 
-    def test_a_tab_that_is_not_a_chat_or_no_record_stays(self):
+    NOT_CHATS = [{"id": "terminal-1", "entityId": "pty-1", "contentType": "terminal"},
+                 {"id": "editor-1", "entityId": "C:/work/repo/a.txt", "contentType": "editor"},
+                 {"id": "browser-1", "entityId": "page-1", "contentType": "browser"}]
+
+    def on_screen(self, *active, tabs=(), **parts):
+        """A record whose groups show these tabs (one group each, all on screen) and the given parts."""
+        make_record(self.orca, "chat-b", parts={
+            key("activeGroupIdByWorktree", BOT): "group-1",
+            key("tabGroups", BOT): [{"id": f"group-{n}", "activeTabId": tab_id} for n, tab_id in enumerate(active, 1)],
+            key("unifiedTabs", BOT): [tab("chat-a"), tab("chat-b"), *self.NOT_CHATS, *tabs],
+            **{key(name, BOT): value for name, value in parts.items()}})
+
+    def test_a_tab_that_is_not_a_chat_pops_up(self):
+        for tab_id in ("terminal-1", "editor-1", "browser-1"):
+            with self.subTest(tab=tab_id):
+                self.on_screen(tab_id)
+                self.assertEqual(self.shown(), [True] * 4)
+        with self.subTest(tab="no layout, one group"):
+            self.on_screen("terminal-1", tabGroupLayouts=None)
+            self.assertEqual(self.shown(), [True] * 4)
+
+    def test_no_record_or_one_not_known_stays(self):
         self.assertEqual(self.shown(), [False] * 4)  # No record.
-        make_record(self.orca, "chat-b", parts={key("tabGroups", BOT): [{"id": "group-1", "activeTabId": "terminal-1"}]})
+        Path(self.orca, "profiles", "default").mkdir(parents=True)
+        Path(self.orca, "profiles", "default", "profile-state.db").write_bytes(b"not a database")
+        self.assertEqual(self.shown(), [False] * 4)  # A record that can't be read.
+        Path(self.orca, "profiles", "default", "profile-state.db").unlink()
+        for what, active, parts in (
+                ("tabs of another shape", ("terminal-1",), {"unifiedTabs": "changed"}),
+                ("groups of another shape", ("terminal-1",), {"tabGroups": {"group-1": "terminal-1"}}),
+                ("a tab of a kind not known", ("settings-1",), {}),
+                ("a tab not in the list", ("terminal-9",), {}),
+                ("a group with no tab", (None,), {}),
+                ("no layout, two groups", ("terminal-1", "editor-1"), {"tabGroupLayouts": None}),
+                ("a layout of another shape", ("terminal-1",), {"tabGroupLayouts": ["group-1"]}),
+                ("a layout without a group", ("terminal-1", "editor-1"), {"tabGroupLayouts": layout("group-1")}),
+                ("a layout with a group not known", ("terminal-1",), {"tabGroupLayouts": layout("group-1", "group-7")}),
+                ("the group in use not known", ("terminal-1",), {"activeGroupIdByWorktree": "group-7"})):
+            with self.subTest(what=what):
+                self.on_screen(*active, tabs=[{"id": "settings-1", "entityId": "x", "contentType": "settings"}], **parts)
+                self.assertEqual(self.shown(), [False] * 4)
+        with self.subTest(what="a layout that is not JSON"):
+            db = make_record(self.orca, "chat-b", parts={key("tabGroups", BOT): [{"id": "group-1", "activeTabId": "terminal-1"}]})
+            connection = sqlite3.connect(db)
+            try:
+                connection.execute("UPDATE profile_state_document_parts SET payload = '{' WHERE part_key = ?",
+                                   (key("tabGroupLayouts", BOT),))
+                connection.commit()
+            finally:
+                connection.close()
+            self.assertEqual(self.shown(), [False] * 4)
+            self.assertEqual(orca_tab.open_chat(db), "")  # The open tab is still read: a terminal.
+
+    def test_no_chat_id_or_a_group_room_stays_on_a_tab_that_is_not_a_chat(self):
+        self.on_screen("terminal-1")
+        self.assertEqual(self.shown("", "pty-1"), [False] * 4)  # An agent in a terminal.
+        self.assertEqual(self.shown(orca_tab.GROUP_CHAT + "x"), [False] * 4)
+        self.on_screen("room-1", tabs=[{"id": "room-1", "entityId": orca_tab.GROUP_CHAT + "x", "contentType": "room"}])
+        self.assertEqual(self.shown(orca_tab.GROUP_CHAT + "x"), [False] * 4)  # The room itself is open.
+        self.assertEqual(self.shown(), [True] * 4)  # A chat's question while a room is open.
+        self.config["ORCA_OTHER_CHATS"] = False
+        self.on_screen("terminal-1")
         self.assertEqual(self.shown(), [False] * 4)
+
+    def test_the_chat_that_asked_on_either_side_of_a_split_screen_stays(self):
+        self.on_screen(orca_tab.TAB + "chat-b", orca_tab.TAB + "chat-a")  # In the group not in use.
+        self.assertEqual(self.shown(), [False] * 4)
+        self.on_screen("terminal-1", orca_tab.TAB + "chat-a")
+        self.assertEqual(self.shown(), [False] * 4)
+        self.on_screen(orca_tab.TAB + "chat-a", "editor-1", tabGroupLayouts={
+            "type": "split", "direction": "vertical", "ratio": 0.3,
+            "first": {"type": "group", "groupId": "group-1"}, "second": {"type": "group", "groupId": "group-2"}})
+        self.assertEqual(self.shown(), [False] * 4)
+        self.on_screen(orca_tab.TAB + "chat-b", "terminal-1")  # Neither side is the chat that asked.
+        self.assertEqual(self.shown(), [True] * 4)
 
     def test_no_chat_id_or_a_group_room_stays(self):
         make_record(self.orca, "chat-b")

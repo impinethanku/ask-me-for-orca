@@ -593,20 +593,22 @@ def orca_front_known():
 
 
 def other_chat_open(front, chat):
-    """Orca is in front with a chat open that is surely not the one that asked, and the switch (ORCA_OTHER_CHATS) says
-    to ask then. This alone decides while Orca is in front; Orca is never on the app list (ask_config.without_orca).
-    One read of Orca's record. No chat id (an agent in a terminal), a group room, a tab that isn't a chat (open_chat
-    gives "") and any problem reading are "not known": the popup stays back. With the switch off, it always stays."""
+    """Orca is in front and the chat that asked is surely not on screen, and the switch (ORCA_OTHER_CHATS) says to ask
+    then. This alone decides while Orca is in front; Orca is never on the app list (ask_config.without_orca).
+    One read of Orca's record. On screen are other chats or tabs that are surely not a chat (a terminal, a file): the
+    popup appears. The chat that asked in any group of a split screen, no chat id (an agent in a terminal), a group
+    room, and a record that can't be read or has another shape (orca_tab.shown_chats gives None) keep it back. With
+    the switch off, it always stays."""
     chat = orca_tab.usable(chat)
     if not config["ORCA_OTHER_CHATS"] or not chat or not orca_in_front(front):
         return False
     try:
         db = orca_tab.state_db()
-        shown = orca_tab.open_chat(db) if db else ""
+        shown = orca_tab.shown_chats(db) if db else None
     except Exception as error:
         log(f"{mode} open chat not known: {error!r}")
         return False
-    return bool(shown) and shown != chat
+    return shown is not None and chat not in shown
 
 
 def ui_page(spec):

@@ -497,6 +497,9 @@ async function writeWhole(path, text) {
   }
 }
 
+/** skipApps' default in 1.0.6 and before ("orca.exe") and since (""). */
+const SKIP_DEFAULTS = ['orca.exe', '']
+
 /** Each setting's default in orca-plugin.json: what Orca's settings.get gives for a value never saved. */
 async function defaults() {
   const { contributes } = JSON.parse(await readFile(MANIFEST, 'utf8'))
@@ -668,7 +671,13 @@ export default async function activate(orca) {
     }
     const before = pending.before ?? await defaults()
     if (off()) return
-    const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
+    // The app list's default was "orca.exe" before Orca came off it (1.0.6) and is "" now: Orca gives the new default
+    // for a list never saved, and keeps the old one where it was saved. Either default, before and now, is a list the
+    // person did not change, so the local file's list is given. A list put back to "" on purpose since can't be told
+    // from that, and is given too; any other list in Orca's settings is the person's own and is kept.
+    const untouched = (value) => SKIP_DEFAULTS.includes(value)
+    const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined) ||
+      (key === 'skipApps' && untouched(now[key]) && untouched(before[key]))
     const took = []
     let writing = true
     // A PENDING that could not be read is not written over: what the local file gives in its place is in STOOD_IN.

@@ -6,6 +6,8 @@ profile_state_document_parts, rows with domain 'workspaceSession' whose part_key
   ["activeGroupIdByWorktree", <workspace>]       the tab group in use there
   ["tabGroups", <workspace>]                     the groups, each with id and activeTabId
   ["unifiedTabs", <workspace>]                   the tabs, each with id, entityId (the chat) and contentType
+  ["tabGroupLayouts", <workspace>]               how the groups are laid out: {type: "split", first, second} nodes
+                                                 down to nodes with a groupId, one for each group shown
 A chat's tab is "structured-agent-session-<chat id>". The older table profile_state_documents keeps a stale copy and
 is never read. This is Orca's inner format and may change: anything missing or unreadable means "not known", and the
 popup stays as it was. The file is opened read-only for one short read at a time, so Orca's writes are not held up.
@@ -76,12 +78,16 @@ def parsed(value):
     return json.loads(value)
 
 
-def open_chat(db):
-    """The chat id of the tab open now in Orca, or "" when it is not a chat or can't be known."""
+UNREADABLE = object()
+
+
+def session(db):
+    """(the group in use, the groups, the tabs, the layout) of the workspace shown now, or None when that can't be read.
+    The layout is None when Orca wrote none."""
     try:
         import sqlite3
     except ImportError:
-        return ""
+        return None
     connection = None
     try:
         connection = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True, timeout=0.25,
@@ -108,24 +114,37 @@ def open_chat(db):
 
             shown = [part("activeWorktreeId"), part("activeWorkspaceKey")]
             if any(value is not None and not isinstance(value, str) for value in shown):
-                return ""  # Another shape than text (an object or a list) is not known; one not written takes the other.
+                return None  # Another shape than text (an object or a list) is not known; one not written takes the other.
             shown = set(shown) - {None}
             if len(shown) != 1:
-                return ""  # None written, or the two disagree.
+                return None  # None written, or the two disagree.
             workspace = shown.pop()
             if not workspace:
-                return ""
+                return None
             group_id = part("activeGroupIdByWorktree", workspace)
             groups, tabs = part("tabGroups", workspace), part("unifiedTabs", workspace)
+            try:
+                layout = part("tabGroupLayouts", workspace)
+            except (ValueError, UnicodeDecodeError, TypeError, RecursionError):
+                layout = UNREADABLE  # Only the groups on screen are then not known: the open tab still is.
         finally:
             connection.execute("ROLLBACK")
     except (OSError, ValueError, UnicodeDecodeError, TypeError, RecursionError, sqlite3.Error):
-        return ""
+        return None
     finally:
         if connection is not None:
             connection.close()
     if not isinstance(group_id, str) or not isinstance(groups, list) or not isinstance(tabs, list):
+        return None
+    return group_id, groups, tabs, layout
+
+
+def open_chat(db):
+    """The chat id of the tab open now in Orca, or "" when it is not a chat or can't be known."""
+    found = session(db)
+    if found is None:
         return ""
+    group_id, groups, tabs, _ = found
     group = [g for g in groups if isinstance(g, dict) and g.get("id") == group_id]
     tab_id = group[0].get("activeTabId") if len(group) == 1 else None
     if not isinstance(tab_id, str) or not tab_id.startswith(TAB):
@@ -136,6 +155,63 @@ def open_chat(db):
     if len(tab) != 1 or tab[0].get("entityId") != chat or tab[0].get("contentType") != "agent-session":
         return ""
     return chat
+
+
+NOT_CHATS = ("room", "terminal", "browser", "editor")  # The tab kinds seen in Orca's record that are surely not a chat.
+
+
+def shown_groups(group_ids, layout):
+    """The ids of the groups on screen, from the layout, or None when that can't be known. Each group has to be in it
+    once and nothing else; a node with a groupId is a group (the name of its type is not known). With no layout, a
+    workspace of one group shows that one."""
+    if layout is None:
+        return set(group_ids) if len(group_ids) == 1 else None
+    found = []
+
+    def walk(node, depth=0):
+        if not isinstance(node, dict) or depth > 32:
+            return False
+        if "groupId" in node:
+            found.append(node["groupId"])
+            return isinstance(node["groupId"], str)
+        return node.get("type") == "split" and walk(node.get("first"), depth + 1) and walk(node.get("second"), depth + 1)
+    if not walk(layout) or len(found) != len(set(found)) or set(found) != set(group_ids):
+        return None
+    return set(found)
+
+
+def shown_chats(db):
+    """The chats on screen now in Orca, in every group of the workspace shown (a split screen has more than one), as a
+    set: empty when every tab on screen is surely not a chat (a terminal, a file). None when that can't be known: the
+    record can't be read or has another shape, a group on screen has no tab, or a tab is of a kind not known."""
+    found = session(db)
+    if found is None:
+        return None
+    group_id, groups, tabs, layout = found
+    if not all(isinstance(g, dict) and isinstance(g.get("id"), str) for g in groups):
+        return None
+    ids = [g["id"] for g in groups]
+    if len(ids) != len(set(ids)) or group_id not in ids:
+        return None
+    on_screen = shown_groups(ids, layout)
+    if on_screen is None:
+        return None
+    chats = set()
+    for group in groups:
+        if group["id"] not in on_screen:
+            continue
+        tab_id = group.get("activeTabId")
+        tab = [t for t in tabs if isinstance(t, dict) and t.get("id") == tab_id] if isinstance(tab_id, str) else []
+        if len(tab) != 1:
+            return None
+        kind, chat = tab[0].get("contentType"), tab[0].get("entityId")
+        if kind == "agent-session":
+            if not isinstance(chat, str) or not chat or tab_id != TAB + chat:
+                return None
+            chats.add(chat)
+        elif kind not in NOT_CHATS:
+            return None
+    return chats
 
 
 def usable(chat):

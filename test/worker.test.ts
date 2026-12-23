@@ -1754,10 +1754,11 @@ for (const [what, text] of [['empty', ''], ['cut off', '{"values": {"language": 
 }
 
 // Orca's settings.set refuses a value that does not fit orca-plugin.json (too long, say) with `<key> <reason>`:
-// `refuse`, given each key Orca is to get, stands for it, and may turn the plugin off with `off`.
-async function refused(refuse: (key: string, off: () => void) => void, test: (worker: any, host: any, logs: string[]) => Promise<void>) {
+// `refuse`, given each key Orca is to get, stands for it, and may turn the plugin off with `off`. `settings` are what
+// Orca has, before and at the start.
+async function refused(refuse: (key: string, off: () => void) => void, test: (worker: any, host: any, logs: string[]) => Promise<void>, settings: object = defaults) {
   const saved = await readFile(local).catch(() => null)
-  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings })
   const logs: string[] = []
   let worker: any
   const module = {
@@ -1779,7 +1780,7 @@ async function refused(refuse: (key: string, off: () => void) => void, test: (wo
   try {
     await mkdir(app, { recursive: true })
     await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
-    await writeFile(pending, JSON.stringify({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: defaults }))
+    await writeFile(pending, JSON.stringify({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: settings }))
     worker = await mountWorker(module, { host })
     await test(worker, host, logs)
   } finally {
@@ -1801,9 +1802,9 @@ test('a handed-over setting Orca refuses is logged and holds back neither the ot
     assert.equal(logs.filter((line) => line.includes('skipApps') && line.includes('skipApps is too long')).length, 1, logs.join('\n'))
     assert.equal(await exists(pending), false)
     const file = JSON.parse(await readFile(local, 'utf8'))
-    assert.deepEqual(file.SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), []) // What Orca kept.
+    assert.deepEqual(file.SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['Notepad']) // What Orca kept.
     assert.equal(file.LANGUAGE, 'ko')
-  })
+  }, { ...defaults, skipApps: 'Notepad.exe' })
 })
 
 test('a handed-over setting that failed because the plugin was turned off is given again', { timeout: 60000 }, async () => {
@@ -1845,6 +1846,44 @@ async function handing(file: object | null, wrap: (given: any) => object, test: 
     else await rm(local, { force: true })
   }
 }
+
+// skipApps' default was "orca.exe" up to 1.0.6 and is "" now. A start of 1.0.6 that did not finish giving its settings
+// leaves the app list to give: whichever of the two defaults Orca has, before and now, the list is the person's
+// untouched one, so the local file's list reaches Orca and stays in the local file.
+const appListGiven = async (host: any) => {
+  assert.deepEqual(host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps')[0], { key: 'skipApps', value: 'Code.exe' })
+  assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['Code'])
+  assert.equal(await exists(pending), false)
+}
+test('an app list noted as the old default "orca.exe" is given when Orca now has the new default', { timeout: 60000 }, async () => {
+  await handing({ values: { skipApps: 'Code.exe' }, from: 'old', before: { ...defaults, skipApps: 'orca.exe' } }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    await appListGiven(host)
+  })
+})
+test('an app list with nothing noted is given when Orca has the old default "orca.exe"', { timeout: 60000 }, async () => {
+  await handing({ values: { skipApps: 'Code.exe' }, from: 'old' }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    await appListGiven(host)
+  }, { ...defaults, skipApps: 'orca.exe' })
+})
+test('the local file standing in for a PENDING gives its app list when Orca has the old default "orca.exe"', { timeout: 60000 }, async () => {
+  await mkdir(app, { recursive: true })
+  await writeFile(pending, '') // Cut off: the local file stands in for it.
+  await handing(null, () => ({}), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.equal(logs.filter((line) => line.includes(pending)).length, 1, logs.join('\n'))
+    await appListGiven(host)
+  }, { ...defaults, skipApps: 'orca.exe' })
+})
+test("an app list the person changed in Orca's settings is not overwritten by the old default's hand-over", { timeout: 60000 }, async () => {
+  await handing({ values: { skipApps: 'Code.exe' }, from: 'old', before: { ...defaults, skipApps: 'orca.exe' } }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps'), [])
+    assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['Notepad'])
+    assert.equal(await exists(pending), false)
+  }, { ...defaults, skipApps: 'Notepad.exe' })
+})
 
 // Changed in Orca's settings while the value before it was given: the start reads Orca's settings again for each value.
 test("a setting changed in Orca's settings while another is handed over is not overwritten", { timeout: 60000 }, async () => {
