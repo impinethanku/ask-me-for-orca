@@ -1472,6 +1472,42 @@ test('turning the plugin off while the popups are read starts no watcher after i
   await stopAt({ action: 'prune' }, [])
 })
 
+// Turned off while a refresh reads the popups: it sends the panel nothing after that, though what it read changed.
+test('turning the plugin off while the popups are read sends the panel nothing after it', { timeout: 60000 }, async () => {
+  await rm(pending, { force: true })
+  const live = join(app, 'live')
+  const history = join(app, 'history')
+  await mkdir(live, { recursive: true })
+  await mkdir(history, { recursive: true })
+  const posts: unknown[] = []
+  let worker: any
+  let stopped = false
+  let after: unknown[] | null = null
+  const bridge = bridged((action, child) => {
+    if (action !== 'prune' || after) return
+    after = []
+    void worker.deactivate().then(() => ended(child)).then(() => (stopped = true))
+  })
+  const module = { ...main, default: (given: any) => main.default({ ...given, panels: { ...given.panels, post: (...args: unknown[]) => void (after ?? posts).push(args) } }) }
+  const dead = join(live, 'post-check.json')
+  const added = join(history, '99999999-post-check.json')
+  try {
+    worker = await mountWorker(module, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    await writeFile(added, JSON.stringify({ who: 'test', text: 'post check', created: 1 })) // A new popup in the history...
+    await writeFile(dead, JSON.stringify({ id: 'post-check', pid: 999999, created: 1 })) // ...and one whose hook is gone, for prune.
+    await until(() => stopped)
+    await sleep(1000)
+    assert.ok(posts.length > 0, 'nothing was sent before')
+    assert.deepEqual(after, [])
+  } finally {
+    bridge.restore()
+    await worker?.deactivate()
+    await rm(dead, { force: true })
+    await rm(added, { force: true })
+  }
+})
+
 test('turning the plugin off during the first beat starts nothing', { timeout: 60000 }, async () => {
   const copy = held(0)
   const checked = await nothingAfterOff()

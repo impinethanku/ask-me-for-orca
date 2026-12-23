@@ -410,8 +410,12 @@ export default async function activate(orca) {
   // Linux without DISPLAY: say from the start why popups may not open (screen.mjs).
   let webviewProblem = startProblem()
   let shown = ''
+  const quit = new AbortController()
+  // Turned off while the start waited: deactivate has already run, so nothing is started after that.
+  const off = () => quit.signal.aborted
 
   async function publish() {
+    if (off()) return // Turned off while a refresh still ran, say: nothing is sent to the panel after deactivate.
     const t = TEXT[state.language]
     state.warning = webviewProblem ? t[webviewProblem] : ''
     const now = JSON.stringify(state)
@@ -517,9 +521,6 @@ export default async function activate(orca) {
   orca.hooks.on('agent.tool.after', (call) => void asks.toolEnded(call))
   orca.events.on('agent.status.changed', ({ terminalId, state: now }) => void (now === 'done' && asks.settled(terminalId)))
 
-  const quit = new AbortController()
-  // Turned off while the start waited: deactivate has already run, so nothing is started after that.
-  const off = () => quit.signal.aborted
   const ready = (async () => {
     if (!supportedPlatform()) throw new Error('Ask Me is not supported on this platform.')
     stops.push(() => quit.abort())
