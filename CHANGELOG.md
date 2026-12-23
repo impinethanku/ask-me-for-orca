@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.6
+
+- On macOS, a popup no longer flashes as an empty window at the top left before it moves to its place.
+- If another program briefly holds a file while Ask Me starts, it tries again instead of stopping with an error.
+- Settings taken from an older Ask Me copy are handed over fully even if the start is interrupted.
+- On Linux, a script inside a question's visual can no longer send messages to the popup window.
+
 ## 1.0.5
 
 - On Linux without XWayland, Ask Me tells you once why no popup opens, and you answer in the chat. The panel shows a warning too.

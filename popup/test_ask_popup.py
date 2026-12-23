@@ -155,7 +155,7 @@ class ConfigTests(unittest.TestCase):
             local, old = Path(directory, "test-settings.json"), Path(directory, "old", "ask-popup.local.json")
             old.parent.mkdir()
             old.write_text('{"WAIT_SEC": 200, "SKIP_FRONT": ["orca"]}', encoding="utf-8")  # Saved before the switch.
-            with patch.object(ask_config, "LOCAL", local), patch.object(ask_config, "HERE", local.parent), \
+            with patch.object(ask_config, "LOCAL", local), patch.object(ask_config, "HERE", local.parent), patch.object(plugin_bridge, "PENDING", local.parent / "orca-settings.pending.json"), \
                     patch.object(plugin_bridge.opencode, "refresh", lambda: None), \
                     patch.object(plugin_bridge.manage_hooks, "status", lambda _: {"others": [str(old.with_name("ask_popup.py"))]}):
                 # An older Ask Me copy's settings, taken over on the first start, read as on.
@@ -180,7 +180,7 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             local, old = Path(directory, "test-settings.json"), Path(directory, "old", "ask-popup.local.json")
             old.parent.mkdir()
-            with patch.object(ask_config, "LOCAL", local), patch.object(ask_config, "HERE", local.parent), \
+            with patch.object(ask_config, "LOCAL", local), patch.object(ask_config, "HERE", local.parent), patch.object(plugin_bridge, "PENDING", local.parent / "orca-settings.pending.json"), \
                     patch.object(plugin_bridge.opencode, "refresh", lambda: None), \
                     patch.object(plugin_bridge.manage_hooks, "status", lambda _: {"others": [str(old.with_name("ask_popup.py"))]}):
                 for saved, kept in ((["orca.exe", "Code.exe"], ["Code.exe"]), (["Orca"], []),
@@ -251,6 +251,59 @@ class ConfigTests(unittest.TestCase):
             manage_hooks.update(path, install=False)
             self.assertEqual(manage_hooks.status(path)["others"], [])
             self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["keep"], 7)
+
+
+class BridgeInitTests(unittest.TestCase):
+    """init takes an older copy's settings only once, so they must be in PENDING before the local file is saved."""
+
+    def init(self, directory, save=None):
+        here, old = Path(directory, "app"), Path(directory, "old")
+        here.mkdir(exist_ok=True)
+        old.mkdir()
+        Path(old, "ask-popup.local.json").write_text(json.dumps({"LANGUAGE": "ko", "SKIP_FRONT": ["Code.exe"]}),
+                                                     encoding="utf-8")
+        with patch.object(ask_config, "LOCAL", here / "ask-popup.local.json"), patch.object(ask_config, "HERE", here), \
+                patch.object(plugin_bridge, "PENDING", here / "orca-settings.pending.json", create=True), \
+                patch.object(plugin_bridge.ask_config, "save_values", save or ask_config.save_values), \
+                patch.object(plugin_bridge.manage_hooks, "status", lambda _: {"others": [str(old / "ask_popup.py")]}), \
+                patch.object(plugin_bridge.opencode, "refresh", lambda: None):
+            return plugin_bridge.init({})
+
+    def test_what_init_takes_is_in_pending_before_the_local_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            local, pending = Path(directory, "app", "ask-popup.local.json"), Path(directory, "app", "orca-settings.pending.json")
+            seen = []
+            real = ask_config.save_values
+
+            def save(values):
+                seen.append((json.loads(pending.read_text(encoding="utf-8")), local.exists()))
+                real(values)
+
+            handed = self.init(directory, save)
+            self.assertEqual((handed["values"]["language"], handed["values"]["skipApps"]), ("ko", "Code.exe"))
+            self.assertEqual(seen, [(handed, False)])
+            self.assertEqual(json.loads(pending.read_text(encoding="utf-8")), handed)
+            self.assertEqual(json.loads(local.read_text(encoding="utf-8"))["LANGUAGE"], "ko")
+            self.assertEqual(sorted(path.name for path in Path(directory, "app").iterdir()), [local.name, pending.name])
+
+    def test_init_says_which_orca_profile_and_none_for_the_default_one(self):
+        for profile in (str(Path(tempfile.gettempdir(), "orca-profile")), None):
+            with tempfile.TemporaryDirectory() as directory:
+                env = {key: value for key, value in os.environ.items() if key != "ORCA_USER_DATA_PATH"}
+                if profile:
+                    env["ORCA_USER_DATA_PATH"] = profile
+                with patch.dict(os.environ, env, clear=True):
+                    handed = self.init(directory)
+                pending = json.loads(Path(directory, "app", "orca-settings.pending.json").read_text(encoding="utf-8"))
+                self.assertIn("profile", pending)  # Present for the default profile too: versions before this wrote none.
+                self.assertEqual((handed["profile"], pending["profile"]), (profile, profile))
+
+    def test_init_saves_nothing_when_pending_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "app", "orca-settings.pending.json").mkdir(parents=True)  # A folder in its place.
+            with self.assertRaises(OSError):
+                self.init(directory)
+            self.assertEqual([path.name for path in Path(directory, "app").iterdir()], ["orca-settings.pending.json"])
 
 
 class SessionTests(unittest.TestCase):

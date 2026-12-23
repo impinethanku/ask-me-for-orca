@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "ask-popup",
   "name": "Ask Me",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Questions from your agents pop up outside Orca, in whatever app you are in. Answer Claude Code in the popup, and OpenCode too after enabling its integration; for other agents, jump to the chat.",
   "author": {
     "name": "impinethanku"

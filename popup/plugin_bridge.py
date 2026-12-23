@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import sys
 import subprocess
+import tempfile
 
 import ask_config
 import ask_popup
@@ -28,6 +29,10 @@ import opencode
 import orca_tab
 from popup_session import PopupSession
 
+
+
+# What init took from an older copy, for the worker to give Orca (worker/main.mjs removes it once Orca has it all).
+PENDING = ask_config.HERE / "orca-settings.pending.json"
 
 
 def claude_settings():
@@ -50,6 +55,17 @@ FIELDS = {"SKIP_FRONT": "skipApps", "ORCA_OTHER_CHATS": "orcaOtherChats", "SKIP_
           "ATTACH_DIR": "imageFolder"}
 
 
+def write_pending(handed):
+    """Write PENDING whole: through a temporary file, as save_values writes the local file."""
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=PENDING.parent, delete=False) as file:
+        temporary = Path(file.name)
+        json.dump(handed, file, ensure_ascii=False)
+    try:
+        temporary.replace(PENDING)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def init(_):
     try:
         opencode.refresh()
@@ -60,11 +76,18 @@ def init(_):
             source = Path(other).parent / "ask-popup.local.json"
             try:
                 values = json.loads(source.read_text(encoding="utf-8-sig"))
-                ask_config.validate(values, ask_config.default_values())
+                config = ask_config.validate(values, ask_config.default_values())
             except (OSError, ValueError):
                 continue
+            # Which Orca profile they are for (None: the default one): the folder is shared, and the worker of another
+            # profile leaves them alone. Versions before this wrote no "profile", so its being there tells them apart.
+            handed = {"values": to_plugin(config), "from": str(source.parent),
+                      "profile": os.environ.get("ORCA_USER_DATA_PATH") or None}
+            # Once the local file is there, no later init takes these again: so they are on disk first, for the
+            # worker to give Orca even if it ends before it reads this answer. Not written, nothing is saved.
+            write_pending(handed)
             ask_config.save_values(values)
-            return {"values": to_plugin(ask_config.load()[0]), "from": str(source.parent)}
+            return handed
     return {"values": None}
 
 
