@@ -837,6 +837,65 @@ test('a start that could not leave its mark still puts all its files in place on
   }
 })
 
+// Start A can't leave its `.start` once, and start B lists the marks while A still copies, so B's list has no mark of A.
+// A goes on once B has put one file in place, B once A's start has ended. A leaves no `.placing` that B would take for a
+// later start's, so they do not both stop: B, the later one, puts all its files in place, and A stops for it.
+test('a start that could not leave its mark and a later start that overlaps it do not both stop', { timeout: 60000 }, async () => {
+  const names = await appNames()
+  // An earlier copy is there, as A, stopped for B, may run the popup from APP before B has put all its files in place.
+  const earlier = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  try {
+    assert.equal(((await earlier.request('state')) as any).problem, '')
+  } finally {
+    await earlier.deactivate()
+  }
+  const real = { ...main.appFiles }
+  let failed = false
+  const restore = refuseFs((call, to) => call === 'writeFile' && /copy\.\d+-[0-9a-f]+\.start$/.test(to) && !failed && (failed = true))
+  let letA = () => {}
+  let letB = () => {}
+  const gateA = new Promise<void>((resolve) => (letA = resolve))
+  const gateB = new Promise<void>((resolve) => (letB = resolve))
+  undo.push(() => { letA(); letB() })
+  let first = ''
+  let aWaits = false
+  let bWaits = false
+  let bTries = 0
+  const placed: string[] = []
+  const tagOf = (path: string) => /\.(\d+-[0-9a-f]+)\.part$/.exec(path)![1]
+  main.appFiles.cp = async (from: any, to: any, options: any) => {
+    first ||= tagOf(to)
+    if (tagOf(to) === first && !aWaits) { aWaits = true; await gateA }
+    return real.cp(from, to, options)
+  }
+  main.appFiles.rename = async (from: string, to: string) => {
+    const who = tagOf(from) === first ? 'A' : 'B'
+    if (who === 'B' && ++bTries === 2) { bWaits = true; await gateB }
+    await real.rename(from, to)
+    placed.push(who)
+  }
+  const workers: any[] = []
+  const start = async () => workers.push(await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) }))
+  try {
+    await start()
+    await until(() => aWaits)
+    await start()
+    await until(() => bWaits)
+    letA()
+    assert.equal(((await workers[0].request('state')) as any).problem, '')
+    letB()
+    assert.equal(((await workers[1].request('state')) as any).problem, '')
+    const count = (who: string) => placed.filter((one) => one === who).length
+    assert.deepEqual([count('A'), count('B')], [0, names.length])
+  } finally {
+    letA()
+    letB()
+    restore()
+    Object.assign(main.appFiles, real)
+    for (const worker of workers) await worker.deactivate()
+  }
+})
+
 // Time stands still for placeRest, which measures PLACE_MS with performance.now, until the returned function is called.
 const freezeClock = () => {
   const own = Object.getOwnPropertyDescriptor(performance, 'now')

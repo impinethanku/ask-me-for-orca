@@ -164,10 +164,11 @@ const OLD_PART_MS = 10 * 60 * 1000
 // Each start leaves an empty file of its own in APP, `copy.<token>.start`, and another, `copy.<token>.placing`, just
 // before its files start taking their real names: a stopped copy puts no more files in place once a later start is
 // putting its own there, in this worker or another Orca's (placeRest). A later start that fails or is turned off
-// before that leaves no `.placing`, so it stops no one. Marks are only ever made new, never written over: a start
-// looking at them, or an antivirus or another process holding one, can't keep a later start's mark from being left.
-// Once its `.placing` is there, a start removes its own `.start` and the marks of its own process's earlier starts,
-// and clearParts those of processes that no longer run.
+// before that leaves no `.placing`, so it stops no one, and neither does a start whose `.start` is not there then
+// (copyOnce). Marks are only ever made new, never written over: a start looking at them, or an antivirus or another
+// process holding one, can't keep a later start's mark from being left. Once its `.placing` is there, a start removes
+// its own `.start` and the marks of its own process's earlier starts, and clearParts those of processes that no longer
+// run.
 const MARK = /^copy\.((\d+)-[0-9a-f]+)\.(start|placing)$/
 const markOf = (copy, kind = 'start') => `copy.${copy.tag}.${kind}`
 
@@ -211,7 +212,10 @@ async function copyOnce(copy, signal) {
     copy.ready.add(name)
     signal.throwIfAborted()
   }
-  await leaveMark(copy, 'placing')
+  // A start whose `.start` is not there (it could not be left, or a later start of this process that is putting its
+  // files in place removed it) leaves no `.placing`: the starts that listed the marks without its `.start` would take it
+  // for a later one and stop, while it stops for them. It still puts all its files in place unless a later start does.
+  if (await access(join(APP, markOf(copy))).then(() => true, () => false)) await leaveMark(copy, 'placing')
   copy.placing = true
   for (const name of names) {
     if (copy.done.has(name)) continue
@@ -303,10 +307,10 @@ async function copyApp(signal, log) {
   await mkdir(APP, { recursive: true })
   // Its own mark first, then the marks already there: those are the earlier starts'. Two starts that leave their marks
   // at the same moment may each count the other's as earlier, and then neither stops for the other, as without marks.
-  // Not left (APP not writable, say), and neither its `.placing`, an earlier start that is still putting files in place
-  // does not see this one; this one still puts all its own files in place. Nothing here locks APP: a later start that
-  // begins and puts a file in place between an earlier one's look (laterStart) and its rename can still get one old
-  // file over a new one; the next start copies them all again.
+  // Not left (APP not writable, say), it leaves no `.placing` either (copyOnce), so an earlier start that is still
+  // putting files in place does not see this one; this one still puts all its own files in place unless a later start
+  // does. Nothing here locks APP: a later start that begins and puts a file in place between an earlier one's look
+  // (laterStart) and its rename can still get one old file over a new one; the next start copies them all again.
   await leaveMark(copy, 'start')
   copy.before = await readdir(APP).then((names) => new Set(names.map((name) => MARK.exec(name)?.[1]).filter(Boolean)), () => null)
   await clearParts()
