@@ -39,14 +39,25 @@ const until = async (ok: () => boolean | Promise<boolean>) => {
   throw new Error('timed out')
 }
 const exists = (p: string) => access(p).then(() => true, () => false)
-// Waits until the change Orca echoes back after 300 ms has been applied, Python bridge included: that apply starts
-// with a settings.get, and a request queued after it ends only when it has.
-const settled = async (worker: any, host: any) => {
-  const gets = host.callsOf('settings.get').length
-  await until(() => host.callsOf('settings.get').length > gets)
-  const { paused = false } = await host.settings.get()
+// Waits until Orca's echo of the settings write at host.calls[write] has been applied, Python bridge included: the
+// echo, 300 ms after the write, starts with a settings.get after it, and a request queued after that ends only when
+// the echo has. Counted from the write itself, so an echo already over by now is found too (a slow Python start can
+// keep the test away that long). Only what Orca's own test host has too: calls and data().
+const settled = async (worker: any, host: any, write: number) => {
+  assert.ok(write >= 0, 'no settings write to wait for')
+  await until(() => host.calls.slice(write + 1).some((c: any) => c.method === 'settings.get'))
+  const { paused = false } = host.data().settings
   await worker.request('pause', { paused })
 }
+// A start with no local settings file takes an older copy's (bridge init, from `old` above) and writes them to Orca
+// first, skipApps included: a test run on its own, or first, would count those writes as its own.
+const withLocalSettings = async () => {
+  const local = join(app, 'ask-popup.local.json')
+  await mkdir(app, { recursive: true })
+  if (!(await exists(local))) await writeFile(local, JSON.stringify({ LANGUAGE: 'en' }))
+}
+const writeOf = (host: any, key: string, value?: unknown) =>
+  host.calls.findIndex((c: any) => c.method === 'settings.set' && c.params?.key === key && (value === undefined || c.params.value === value))
 
 test('a question cancelled during popup preparation never starts Python', { timeout: 15000 }, async () => {
   let waiting = true
@@ -270,13 +281,14 @@ test('settings saved in the panel reach Orca, wrong ones do not', { ...windows, 
 })
 
 test('Orca saved in the app list is taken out of Orca\'s own setting, once', { timeout: 60000 }, async () => {
+  await withLocalSettings()
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: 'orca.exe\nCode.exe', orcaOtherChats: false } })
   const worker = await mountWorker(main, { host })
   try {
     await worker.request('state')
     const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
     await until(() => host.callsOf('settings.set').some((c: any) => JSON.stringify(c).includes('skipApps')))
-    await settled(worker, host) // The write echoes back after 300 ms: it must not be written again.
+    await settled(worker, host, writeOf(host, 'skipApps')) // The write echoes back after 300 ms: it must not be written again.
     const written = host.callsOf('settings.set').map((c: any) => JSON.stringify(c)).filter((c: string) => c.includes('skipApps'))
     assert.equal(written.length, 1, written.join())
     assert.ok(written[0].includes(JSON.stringify(code)) && !/orca/i.test(written[0]), written[0])
@@ -289,12 +301,15 @@ test('Orca saved in the app list is taken out of Orca\'s own setting, once', { t
 
 test('a list being typed in Orca\'s settings page is not written over', { timeout: 60000 }, async () => {
   const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
+  await withLocalSettings()
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: code } })
-  const worker = await mountWorker(main, { host })
+  // The `orca` the worker got: a change through it reaches the worker as one in Orca's settings page does.
+  let orca: any
+  const worker = await mountWorker({ ...main, default: (given: any) => main.default((orca = given)) }, { host })
   try {
     await worker.request('state')
-    await host.settings.set('skipApps', `${code}\nOrca`) // On the way to "OrcaSlicer", with a pause after "Orca".
-    await settled(worker, host)
+    await orca.settings.set('skipApps', `${code}\nOrca`) // On the way to "OrcaSlicer", with a pause after "Orca".
+    await settled(worker, host, writeOf(host, 'skipApps', `${code}\nOrca`))
     const written = host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps')
     assert.deepEqual(written.map((c: any) => c.value), [`${code}\nOrca`], JSON.stringify(written)) // Only the typing.
     const { values }: any = await worker.request('form')
