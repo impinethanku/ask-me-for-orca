@@ -170,61 +170,72 @@ class RecordTests(unittest.TestCase):
         self.folder = Path(tempfile.mkdtemp(prefix="orca_tab_"))
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
 
+    def on_screen(self, chat):
+        """Whether this chat is on screen, as a popup asks it: True, False (surely not) or None (not known)."""
+        return orca_tab.on_screen(orca_tab.asker(chat, folder=self.folder), self.folder)
+
+    def in_use(self):
+        """What the tab open in the group in use shows, or None."""
+        return orca_tab.active_place(orca_tab.session(orca_tab.state_db(self.folder)))
+
     def test_the_open_chat_is_the_one_that_asked(self):
         make_record(self.folder, "chat-a")
-        self.assertTrue(orca_tab.showing("chat-a", self.folder))
-        self.assertTrue(orca_tab.showing("orca_session_id:chat-a", self.folder))  # As Orca's CLI names it.
+        self.assertIs(self.on_screen("chat-a"), True)
+        self.assertIs(self.on_screen("orca_session_id:chat-a"), True)  # As Orca's CLI names it.
 
     def test_another_chat_or_workspace_is_not(self):
         make_record(self.folder, "chat-a")
-        self.assertFalse(orca_tab.showing("chat-b", self.folder))  # Same bot, another chat.
-        self.assertFalse(orca_tab.showing("chat-in-group-2", self.folder))  # Open in a group not in use.
-        self.assertFalse(orca_tab.showing("chat-elsewhere", self.folder))  # Open in a workspace not shown.
-        self.assertFalse(orca_tab.showing("stale-chat", self.folder))  # Only the older table names it.
+        self.assertIs(self.on_screen("chat-b"), False)  # Same bot, another chat.
+        self.assertIs(self.on_screen("chat-in-group-2"), True)  # Open in a group not in use, but on screen.
+        self.assertEqual(self.in_use(), ("chat", "chat-a"))  # The group in use shows only its own.
+        self.assertIs(self.on_screen("chat-elsewhere"), False)  # Open in a workspace not shown.
+        self.assertIs(self.on_screen("stale-chat"), False)  # Only the older table names it.
         make_record(self.folder, "chat-a", workspace=REPO)
-        self.assertTrue(orca_tab.showing("chat-a", self.folder))
-        self.assertFalse(orca_tab.showing("chat-elsewhere", self.folder))
+        self.assertIs(self.on_screen("chat-a"), True)
+        self.assertIs(self.on_screen("chat-elsewhere"), False)
 
     def test_no_chat_never_matches(self):
         make_record(self.folder, "bot-group-member-1")
         for chat in ("", None, "orca_session_id:"):
             with self.subTest(chat=chat):
-                self.assertFalse(orca_tab.showing(chat, self.folder))
-        self.assertTrue(orca_tab.showing("bot-group-member-1", self.folder))  # A room member's own chat tab.
+                self.assertIsNone(self.on_screen(chat))
+        self.assertIs(self.on_screen("bot-group-member-1"), True)  # A room member's own chat tab.
 
     def test_missing_or_changed_record_is_not_known(self):
-        self.assertFalse(orca_tab.showing("chat-a", self.folder))  # No record at all.
+        self.assertIsNone(self.on_screen("chat-a"))  # No record at all.
         self.assertIsNone(orca_tab.state_db(self.folder / "nowhere"))
         db = make_record(self.folder, "chat-a")
-        cases = {
-            "workspaces disagree": {key("activeWorkspaceKey"): REPO},
-            "no workspace": {key("activeWorktreeId"): None, key("activeWorkspaceKey"): None},
-            "no group": {key("activeGroupIdByWorktree", BOT): None},
-            "groups not a list": {key("tabGroups", BOT): {"group-1": orca_tab.TAB + "chat-a"}},
-            "tab is not a chat": {key("tabGroups", BOT): [{"id": "group-1", "activeTabId": "terminal-1"}]},
-            "tab list says another chat": {key("unifiedTabs", BOT): [{**tab("chat-a"), "entityId": "chat-b"}]},
-            "tab list says not a chat": {key("unifiedTabs", BOT): [{**tab("chat-a"), "contentType": "editor"}]},
-            "tab missing from tab list": {key("unifiedTabs", BOT): [tab("chat-b")]},
+        beside = tab("chat-in-group-2")  # The other group's tab stays readable: only what each case names is not.
+        cases = {  # What each changes, and whether the chat is on screen then: None is not known, False surely not.
+            "workspaces disagree": ({key("activeWorkspaceKey"): REPO}, None),
+            "no workspace": ({key("activeWorktreeId"): None, key("activeWorkspaceKey"): None}, None),
+            "no group": ({key("activeGroupIdByWorktree", BOT): None}, None),
+            "groups not a list": ({key("tabGroups", BOT): {"group-1": orca_tab.TAB + "chat-a"}}, None),
+            "tab is not a chat": ({key("tabGroups", BOT): [{"id": "group-1", "activeTabId": "terminal-1"}]}, False),
+            "tab list says another chat": ({key("unifiedTabs", BOT): [{**tab("chat-a"), "entityId": "chat-b"}, beside]}, None),
+            "tab list says not a chat": ({key("unifiedTabs", BOT): [{**tab("chat-a"), "contentType": "editor"}, beside]}, False),
+            "tab missing from tab list": ({key("unifiedTabs", BOT): [tab("chat-b"), beside]}, None),
         }
-        for name, parts in cases.items():
+        for name, (parts, expected) in cases.items():
             with self.subTest(name):
                 make_record(self.folder, "chat-a", parts=parts)
-                self.assertFalse(orca_tab.showing("chat-a", self.folder))
+                self.assertIs(self.on_screen("chat-a"), expected)
+                self.assertEqual(self.in_use(), ("terminal", "terminal-1") if name == "tab is not a chat" else None)
         with self.subTest("payload is not JSON"):
             make_record(self.folder, "chat-a")
             with sqlite3.connect(db) as connection:
                 connection.execute("UPDATE profile_state_document_parts SET payload = '{oops' WHERE part_key = ?",
                                    (key("tabGroups", BOT),))
             connection.close()
-            self.assertFalse(orca_tab.showing("chat-a", self.folder))
+            self.assertIsNone(self.on_screen("chat-a"))
         with self.subTest("no such table"):
             with sqlite3.connect(db) as connection:
                 connection.execute("DROP TABLE profile_state_document_parts")
             connection.close()
-            self.assertFalse(orca_tab.showing("chat-a", self.folder))
+            self.assertIsNone(self.on_screen("chat-a"))
         with self.subTest("not a database"):
             db.write_bytes(b"not sqlite at all" * 100)
-            self.assertFalse(orca_tab.showing("chat-a", self.folder))
+            self.assertIsNone(self.on_screen("chat-a"))
 
     def test_any_shape_of_value_is_not_known(self):
         cases = {
@@ -236,8 +247,8 @@ class RecordTests(unittest.TestCase):
         for name, parts in cases.items():
             with self.subTest(name):
                 db = make_record(self.folder, "chat-a", parts=parts)
-                self.assertEqual(orca_tab.open_chat(db), "")
-                self.assertFalse(orca_tab.showing("chat-a", self.folder))
+                self.assertIsNone(orca_tab.active_place(orca_tab.session(db)))
+                self.assertIsNone(self.on_screen("chat-a"))
         with self.subTest("nested too deep to read"):
             db = make_record(self.folder, "chat-a")
             with sqlite3.connect(db) as connection:
@@ -246,36 +257,38 @@ class RecordTests(unittest.TestCase):
                 connection.execute("INSERT INTO profile_state_document_parts VALUES ('workspaceSession', ?, '1')",
                                    ("[" * 100000,))
             connection.close()
-            self.assertEqual(orca_tab.open_chat(db), "")
+            self.assertIsNone(orca_tab.active_place(orca_tab.session(db)))
+            self.assertIsNone(self.on_screen("chat-a"))
         with self.subTest("a key that is not text"):
             db = make_record(self.folder, "chat-a")
             with sqlite3.connect(db) as connection:
                 connection.execute("INSERT INTO profile_state_document_parts VALUES ('workspaceSession', ?, '1')", (b"\xff",))
             connection.close()
-            self.assertEqual(orca_tab.open_chat(db), "chat-a")
+            self.assertEqual(orca_tab.active_place(orca_tab.session(db)), ("chat", "chat-a"))
+            self.assertIs(self.on_screen("chat-a"), True)
 
     def test_a_folder_that_cannot_be_a_path_is_not_known(self):
         self.assertIsNone(orca_tab.state_db("bad\0folder"))
-        self.assertFalse(orca_tab.showing("chat-a", "bad\0folder"))
+        self.assertIsNone(orca_tab.on_screen(CHAT_A, "bad\0folder"))
         env = {k: v for k, v in os.environ.items() if k != "ORCA_USER_DATA_PATH"}
         with patch.dict(os.environ, env, clear=True), \
                 patch.object(lifecycle, "read_alive", return_value={"profile": "bad\0folder"}):  # The worker's own file.
-            self.assertFalse(orca_tab.showing("chat-a"))
+            self.assertIsNone(orca_tab.on_screen(CHAT_A))
 
     def test_the_profile_written_last_is_the_one_in_use(self):
         old = make_record(self.folder, "chat-a", profile="work")
         new = make_record(self.folder, "chat-b", profile="home")
         os.utime(old, (time.time() - 60, time.time() - 60))
         self.assertEqual(orca_tab.state_db(self.folder), new)
-        self.assertTrue(orca_tab.showing("chat-b", self.folder))
-        self.assertFalse(orca_tab.showing("chat-a", self.folder))
+        self.assertIs(self.on_screen("chat-b"), True)
+        self.assertIs(self.on_screen("chat-a"), False)
 
     def test_reading_leaves_orca_free_to_write(self):
         db = make_record(self.folder, "chat-a", wal=True)
         orca = sqlite3.connect(db, timeout=0, isolation_level=None)  # Orca keeps its file open in WAL mode.
         try:
             for _ in range(3):
-                self.assertTrue(orca_tab.showing("chat-a", self.folder))
+                self.assertIs(self.on_screen("chat-a"), True)
                 orca.execute("BEGIN IMMEDIATE")  # Would fail at once if the read had left a lock behind.
                 orca.execute("UPDATE profile_state_document_parts SET payload = payload WHERE part_key = ?",
                              (key("activeWorktreeId"),))
@@ -283,7 +296,7 @@ class RecordTests(unittest.TestCase):
         finally:
             orca.close()
         make_record(self.folder, "chat-a")
-        self.assertTrue(orca_tab.showing("chat-a", self.folder))
+        self.assertIs(self.on_screen("chat-a"), True)
         exclusive = sqlite3.connect(db, timeout=0, isolation_level=None)
         try:
             exclusive.execute("BEGIN EXCLUSIVE")
@@ -1223,7 +1236,7 @@ class OtherChatTests(unittest.TestCase):
             finally:
                 connection.close()
             self.assertEqual(self.shown(), [False] * 4)
-            self.assertEqual(orca_tab.open_chat(db), "")  # The open tab is still read: a terminal.
+            self.assertEqual(orca_tab.active_place(orca_tab.session(db)), ("terminal", "terminal-1"))  # Still read.
 
     def test_no_chat_id_or_a_group_room_stays_on_a_tab_that_is_not_a_chat(self):
         self.on_screen("terminal-1")
@@ -1405,7 +1418,7 @@ class FloatingTests(unittest.TestCase):
                                    (key("unifiedTabs", orca_tab.FLOATING),))
             connection.close()
             self.assertIsNone(orca_tab.on_screen(CHAT_A, self.folder))
-            self.assertEqual(orca_tab.open_chat(db), "chat-b")  # The rest is still read.
+            self.assertEqual(orca_tab.active_place(orca_tab.session(db)), ("chat", "chat-b"))  # The rest is still read.
 
 
 class TerminalTabTests(unittest.TestCase):

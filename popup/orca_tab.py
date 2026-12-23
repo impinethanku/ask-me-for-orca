@@ -154,14 +154,10 @@ def session(db):
     return group_id, groups, tabs, layout, floating
 
 
-def open_chat(db):
-    """The chat id of the tab open now in the group in use (where the user types), or "" when it is not a chat or
-    can't be known. Other groups of a split screen are not looked at: on_screen looks at every group."""
-    return active_chat(session(db))
-
-
 def active_chat(found):
-    """open_chat from what session() read."""
+    """The chat id of the tab open now in the group in use (where the user types), from what session() read, or "" when
+    it is not a chat or can't be known. Other groups of a split screen are not looked at: on_screen looks at every
+    group."""
     place = active_place(found)
     return place[1] if place and place[0] == "chat" else ""
 
@@ -331,19 +327,6 @@ def floating(found, places):
                value.startswith(TAB) and ("chat", value[len(TAB):]) in places for value in ids):
             return True
     return False
-
-
-def shown_chat(folder=None):
-    """The chat open now in the group in use, in the profile Orca uses, or "" when that tab is not a chat or that
-    can't be known (open_chat). The popup goes by on_screen, which sees every group."""
-    db = state_db(folder)
-    return open_chat(db) if db else ""
-
-
-def showing(chat, folder=None):
-    """The chat is the tab open now in the group in use, in the profile Orca uses. False when that can't be known."""
-    chat = usable(chat)
-    return bool(chat) and shown_chat(folder) == chat
 
 
 def on_screen(places, folder=None):
