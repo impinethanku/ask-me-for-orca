@@ -15,6 +15,12 @@ WINDOW = Path(__file__).with_name("ask_popup_mac.js")
 PNG = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
 QS = [{"question": "Where?", "options": [{"label": "A"}, {"label": "B"}]}]
 TYPE = 'var m=document.querySelector(".memo");m.value="%s";m.dispatchEvent(new Event("input",{bubbles:true}))'
+# The popup's windows as the screen has them: the list of windows needs no permission for these keys.
+WINDOWS = """ObjC.import("CoreGraphics")
+function run(argv) {
+  var all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0))) || []
+  return JSON.stringify(all.filter(function (w) { return w.kCGWindowOwnerPID === +argv[0] && w.kCGWindowLayer === 3 }).map(function (w) { return w.kCGWindowAlpha }))
+}"""
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS window")
@@ -54,6 +60,23 @@ class MacPopupTests(unittest.TestCase):
     def place(self, name):
         path = self.dir / f"{name}.place"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def alphas(self, started):
+        found = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", WINDOWS, str(started[0].pid)],
+                               capture_output=True, text=True, timeout=20)
+        self.assertEqual(found.returncode, 0, found.stderr)
+        return json.loads(found.stdout)
+
+    def test_no_window_shows_before_it_has_its_place(self):
+        # macOS pulls both onto the screen: a window still waiting for the page, and a test window put off every screen.
+        runs = {"waiting": self.start("waiting", {"onscreen": True}, page="<head></head><body></body>"), "test": self.start("test", wait=8)}
+        self.until(lambda: self.place("test"))
+        for name, started in runs.items():
+            with self.subTest(name):
+                self.until(lambda: self.alphas(started))
+                self.assertEqual(self.alphas(started), [0])
+        self.assertIsNone(self.result(runs["waiting"], code=3))
+        self.result(runs["test"])
 
     def test_sends_the_choice_the_note_and_the_image(self):
         got = self.result(self.start(test={"pick": True, "send": True, "img": PNG, "eval": TYPE % "soon"}))
