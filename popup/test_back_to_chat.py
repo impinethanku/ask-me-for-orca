@@ -383,12 +383,16 @@ class RecordTests(unittest.TestCase):
         term, room = frozenset({("terminal", TERM)}), frozenset({("chat", MEMBER), ("room", ROOM)})
         screen_record(self.folder, orca_tab.TAB + "chat-a", TERM, "room-tab")
         self.assertEqual([seen(places) for places in (CHAT_A, term, room)], [True] * 3)  # No file: the workspace.
-        for view in ("settings", "tasks"):
+        for view in ("settings", "tasks", "automations", "space", "skills", "plugins", "artifacts", "mobile"):
             with self.subTest(view=view):
                 show_view(self.folder, view)
                 self.assertEqual([seen(places) for places in (CHAT_A, term, room)], [False] * 3)
                 self.assertIsNone(seen(room - {("room", ROOM)} | {orca_tab.NOT_KNOWN}))
                 self.assertIsNone(seen(frozenset({("terminal", FLOAT_TERM)})))  # The panel may be open over it.
+        for view in ("activity", "somethingnew"):  # The first shows a terminal; the other is not known.
+            with self.subTest(view=view):
+                show_view(self.folder, view)
+                self.assertEqual([seen(places) for places in (CHAT_A, term, room)], [None] * 3)
         for text in ("terminal", "{oops", "[]", "{}", '{"activeView": null}', '{"activeView": ["settings"]}', "[" * 100000):
             with self.subTest(text=text[:80]):
                 show_view(self.folder, text)
@@ -845,6 +849,16 @@ class ScreenTests(unittest.TestCase):
                 closed = self.run_for(watch, 5)
                 self.assertIsNotNone(closed)
                 self.assertGreaterEqual(closed - opened, orca_tab.DWELL_SEC)
+
+    def test_a_view_not_known_is_not_having_been_elsewhere(self):
+        for windows in (True, False):
+            with self.way(windows):
+                for view in ("activity", "somethingnew"):
+                    with self.subTest(view=view):
+                        watch = self.watch(orca_tab.TAB + "chat-a")  # Already on screen when the popup appeared.
+                        for shown in (view, "terminal"):
+                            show_view(self.folder, shown)
+                            self.assertIsNone(self.run_for(watch, 3))
 
     def test_seeing_the_chat_from_another_chat_closes(self):
         for windows in (True, False):

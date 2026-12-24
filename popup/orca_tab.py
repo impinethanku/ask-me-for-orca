@@ -19,6 +19,7 @@ Only one activeWorktreeId is kept for every Orca window: with more than one wind
 {"version": 1, "windows": [{"windowKey": "main", "kind": "main", ...}]}) what the others show is not known.
 The workspace's tabs are on screen only in Orca's "terminal" view: active-view.json beside the record says which view is
 open ({"activeView": "terminal"}, or "settings", "tasks" and others), and the record itself still names the last tab.
+Its "activity" view shows the terminal of the agent picked there, so what is on screen in it is not known.
 The older table profile_state_documents keeps a stale copy and is never read.
 
 Which room a member chat ("bot-group-member-<uuid>") is in comes from <Orca data folder>/orchestration.db, table
@@ -108,15 +109,21 @@ def view_stamp(folder=None):
     return sorted(found)
 
 
+# The views that surely show none of the workspace's tabs.
+OTHER_VIEWS = ("settings", "tasks", "automations", "space", "skills", "plugins", "artifacts", "mobile")
+
+
 def in_another_view(db):
-    """Orca shows a view with none of the workspace's tabs on screen (its settings, the task list), from active-view.json
-    beside the record in use. No file, or one that can't be read or has another shape, counts as the workspace. Never
-    raises."""
+    """Whether Orca shows a view with none of the workspace's tabs on screen (OTHER_VIEWS), from active-view.json beside
+    the record in use. None for "activity" and any other name: what is on screen is not known. No file, or one that
+    can't be read or has another shape, counts as the workspace. Never raises."""
     try:
         view = json.loads(Path(db).with_name(VIEW).read_text(encoding="utf-8"))["activeView"]
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return False
-    return isinstance(view, str) and view != "terminal"
+    if not isinstance(view, str) or view == "terminal":
+        return False
+    return True if view in OTHER_VIEWS else None
 
 
 def parsed(value):
@@ -384,15 +391,18 @@ def on_screen(places, folder=None):
     that can't be known. When the other groups can't be known (screen_chats gives None), the group in use showing one
     is still True; not knowing is never False. A chat or a terminal that is a tab of the floating panel is not known.
     In a view that shows none of the workspace's tabs (in_another_view) none of them is on screen, as when every tab on
-    screen is a file. With more than one Orca window, not found is not known either (several_windows). One read of the
-    record for all of it."""
+    screen is a file; in a view not known, nothing is known. With more than one Orca window, not found is not known
+    either (several_windows). One read of the record for all of it."""
     places = as_places(places)
     shown = places - {NOT_KNOWN}
     db = state_db(folder) if shown else None
     found = session(db) if db else None
     if found is None or floating(found, shown):
         return None
-    on = set() if in_another_view(db) else screen_chats(found)
+    another = in_another_view(db)
+    if another is None:
+        return None
+    on = set() if another else screen_chats(found)
     if on is not None:
         if on & shown:
             return True
