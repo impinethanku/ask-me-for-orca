@@ -162,6 +162,7 @@
  "test_back_to_chat.RecordTests.test_no_chat_never_matches",
  "test_back_to_chat.RecordTests.test_on_screen_sees_every_group_and_does_not_guess",
  "test_back_to_chat.RecordTests.test_reading_leaves_orca_free_to_write",
+ "test_back_to_chat.RecordTests.test_several_orca_windows_are_not_known",
  "test_back_to_chat.RecordTests.test_the_open_chat_is_the_one_that_asked",
  "test_back_to_chat.RecordTests.test_the_profile_written_last_is_the_one_in_use",
  "test_back_to_chat.RoomRecordTests.test_a_chat_a_terminal_or_neither",

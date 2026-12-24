@@ -13,6 +13,8 @@ A chat's tab is "structured-agent-session-<chat id>". A group room's tab has con
 of its threads' id as entityId; it shows only the member chats of that room or that thread. A terminal's tab has
 contentType "terminal" and the tab id (ORCA_TAB_ID in the terminal) as id. The floating terminal panel's tabs are under
 the workspace "global-floating-terminal", which is shown over any screen: whether it is open is not in the record.
+Only one activeWorktreeId is kept for every Orca window: with more than one window (window-list.json beside the record,
+{"version": 1, "windows": [{"windowKey": "main", "kind": "main", ...}]}) what the others show is not known.
 The older table profile_state_documents keeps a stale copy and is never read.
 
 Which room a member chat ("bot-group-member-<uuid>") is in comes from <Orca data folder>/orchestration.db, table
@@ -329,12 +331,24 @@ def floating(found, places):
     return False
 
 
+def several_windows(db):
+    """Orca has a window besides the main one, from window-list.json beside the record in use. No file, or one that
+    can't be read or has another shape, counts as one window. Never raises."""
+    try:
+        listed = json.loads(Path(db).with_name("window-list.json").read_text(encoding="utf-8"))
+        return listed["version"] == 1 and any(isinstance(w, dict) and isinstance(w.get("kind"), str) and
+                                              w["kind"] != "main" for w in listed["windows"])
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return False
+
+
 def on_screen(places, folder=None):
     """Whether the one that asked is on screen now in the profile Orca uses, by the same rule the popup appears by:
     places is what shows it (asker). True when any group shows one of them, False when surely none does, None when
     that can't be known. When the other groups can't be known (shown_chats gives None), the group in use showing one
     is still True; not knowing is never False. A chat or a terminal that is a tab of the floating panel is not known.
-    One read of the record for all of it."""
+    With more than one Orca window, not found is not known either (several_windows). One read of the record for all of
+    it."""
     places = as_places(places)
     shown = places - {NOT_KNOWN}
     db = state_db(folder) if shown else None
@@ -345,7 +359,7 @@ def on_screen(places, folder=None):
     if on is not None:
         if on & shown:
             return True
-        return None if NOT_KNOWN in places else False
+        return None if NOT_KNOWN in places or several_windows(db) else False
     return True if active_place(found) in shown else None
 
 

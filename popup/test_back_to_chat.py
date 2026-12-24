@@ -330,6 +330,21 @@ class RecordTests(unittest.TestCase):
             shows("terminal-1", orca_tab.TAB + "chat-a")
         self.assertEqual(len(reads), 1)
 
+    def test_several_orca_windows_are_not_known(self):
+        listed = screen_record(self.folder, orca_tab.TAB + "chat-b").with_name("window-list.json")
+        main, other = {"windowKey": "main", "kind": "main"}, {"windowKey": "w2", "kind": "detached"}
+        for text, on_screen in ((json.dumps({"version": 1, "windows": [main, other]}), None),
+                                (json.dumps({"version": 1, "windows": [main]}), False),
+                                (json.dumps({"version": 2, "windows": [main, other]}), False),
+                                (json.dumps({"version": 1, "windows": {"w2": other}}), False),
+                                (json.dumps({"version": 1, "windows": [main, "w2", {}]}), False),
+                                (json.dumps([main, other]), False), ("{oops", False), ("[" * 100000, False)):
+            with self.subTest(text=text[:80]):
+                listed.write_text(text, encoding="utf-8")
+                self.assertIs(orca_tab.on_screen(CHAT_A, self.folder), on_screen)
+        listed.write_text(json.dumps({"version": 1, "windows": [main, other]}), encoding="utf-8")
+        self.assertIs(orca_tab.on_screen(orca_tab.asker("chat-b"), self.folder), True)
+
     def test_data_folder_is_the_workers(self):
         with patch.dict(os.environ, {"ORCA_USER_DATA_PATH": str(self.folder)}):
             self.assertEqual(orca_tab.data_folder(), self.folder)
