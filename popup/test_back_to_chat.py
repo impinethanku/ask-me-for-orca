@@ -1177,6 +1177,11 @@ class PopupTests(unittest.TestCase):
                 self.opened.clear()
                 self.assertEqual(self.hook(mode, data)[0], 0)
                 self.assertEqual([(args[0], args[2]) for args in self.opened], [(chat, terminal)])
+                # The panel's list goes to the same place: the worker gives this entry to "chat" as it is.
+                entry = json.loads(max(ask_config.HISTORY.glob("*.json")).read_text(encoding="utf-8"))
+                self.assertEqual(entry["terminal"], terminal)
+                plugin_bridge.chat(entry)
+                self.assertEqual(self.opened[1], self.opened[0])
 
     def test_mac_and_linux_front_names(self):
         for front in ("orca", "Orca.exe".lower()):
