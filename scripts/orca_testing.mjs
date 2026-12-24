@@ -40,6 +40,8 @@ export function mockHost({ capabilities = [], settings = {} } = {}) {
     calls,
     refusals,
     callsOf: (method) => calls.filter((c) => c.method === method).map((c) => c.params),
+    // As Orca's own: what the plugin's settings hold now, read without a call.
+    data: () => ({ storage: {}, settings: structuredClone(saved), secrets: {} }),
     settings: {
       async get() {
         call('settings.get')

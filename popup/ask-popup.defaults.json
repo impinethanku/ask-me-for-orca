@@ -3,6 +3,7 @@
   "IDLE_SKIP": 120,
   "AWAY_SEC": 180,
   "SKIP_FRONT": [],
+  "ORCA_OTHER_CHATS": true,
   "FOCUS_APP": "",
   "SKIP_CWD": [],
   "SKIP_WORDS_ON": false,

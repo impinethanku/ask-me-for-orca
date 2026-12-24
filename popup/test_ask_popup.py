@@ -132,8 +132,9 @@ class ConfigTests(unittest.TestCase):
                 ask_config.save_values(ask_settings.from_form(raw, "ko"))
                 saved = json.loads(local.read_text(encoding="utf-8"))
                 # Keys already in the file stay even when equal to the defaults; app names in any form are stored one way.
-                # Windows compares the front app as "orca.exe"; macOS and Linux by the bare name.
-                apps = ["Code.exe", "orca.exe"] if os.name == "nt" else ["Code", "orca"]
+                # Windows compares the front app as "code.exe"; macOS and Linux by the bare name. Orca, in any form, is
+                # not kept: the switch decides for Orca.
+                apps = ["Code.exe"] if os.name == "nt" else ["Code"]
                 self.assertEqual(saved, {"WAIT_SEC": 1500, "LANGUAGE": "ko", "SKIP_FRONT": apps,
                                          "IDLE_SKIP": 0, "FOCUS_APP": "Orca"})
                 self.assertEqual(ask_settings.from_form(dict(raw, AWAY_SEC="90", AWAY_SEC_unit="s"), "en")["AWAY_SEC"], 90)
@@ -147,6 +148,81 @@ class ConfigTests(unittest.TestCase):
                     self.assertEqual(caught.exception.key, key)
                 with self.assertRaises(ask_config.SettingError):  # A switch that is on needs a time.
                     ask_settings.from_form(dict(raw, IDLE_SKIP_on=True, IDLE_SKIP="0"), "en")
+
+    def test_switch_for_other_chats_in_orca_is_on_unless_turned_off(self):
+        import ask_settings
+        with tempfile.TemporaryDirectory() as directory:
+            local, old = Path(directory, "test-settings.json"), Path(directory, "old", "ask-popup.local.json")
+            old.parent.mkdir()
+            old.write_text('{"WAIT_SEC": 200, "SKIP_FRONT": ["orca"]}', encoding="utf-8")  # Saved before the switch.
+            with patch.object(ask_config, "LOCAL", local), patch.object(ask_config, "HERE", local.parent), patch.object(plugin_bridge, "PENDING", local.parent / "orca-settings.pending.json"), \
+                    patch.object(plugin_bridge.opencode, "refresh", lambda: None), \
+                    patch.object(plugin_bridge.manage_hooks, "status", lambda _: {"others": [str(old.with_name("ask_popup.py"))]}):
+                # An older Ask Me copy's settings, taken over on the first start, read as on.
+                self.assertTrue(plugin_bridge.init({})["values"]["orcaOtherChats"])
+                local.write_text(old.read_text(encoding="utf-8"), encoding="utf-8")
+                self.assertTrue(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+                self.assertTrue(plugin_bridge.apply({})["values"]["orcaOtherChats"])
+                self.assertFalse(plugin_bridge.apply({"orcaOtherChats": False})["values"]["orcaOtherChats"])
+                # Not in the settings file: an older Ask Me refuses a key it doesn't know and drops the whole file,
+                # skipped apps, folders and words included.
+                self.assertNotIn("ORCA_OTHER_CHATS", json.loads(local.read_text(encoding="utf-8")))
+                self.assertFalse(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+                self.assertFalse(plugin_bridge.apply({"language": "ko"})["values"]["orcaOtherChats"])  # Orca without it.
+                # The settings window doesn't show the switch, so saving there keeps it as it was.
+                raw = ask_settings.to_form(ask_config.load()[0])
+                raw.pop("ORCA_OTHER_CHATS")
+                ask_config.save_values(ask_settings.from_form(raw, "en"))
+                self.assertFalse(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+                self.assertTrue(plugin_bridge.apply({"orcaOtherChats": True})["values"]["orcaOtherChats"])
+                ask_config.save_values(ask_settings.from_form(raw, "en"))
+                self.assertTrue(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+                # A copy that turned it off keeps it off when its settings are taken over.
+                self.assertFalse(plugin_bridge.apply({"orcaOtherChats": False})["values"]["orcaOtherChats"])
+                old.write_text(local.read_text(encoding="utf-8"), encoding="utf-8")
+                marker = local.with_name(ask_config.OTHER_CHATS_OFF)
+                marker.rename(old.parent / marker.name)
+                local.unlink()
+                self.assertFalse(plugin_bridge.init({})["values"]["orcaOtherChats"])
+                self.assertFalse(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+
+    def test_orca_is_taken_off_the_app_list_in_every_saved_form(self):
+        import ask_settings
+        with tempfile.TemporaryDirectory() as directory:
+            local, old = Path(directory, "test-settings.json"), Path(directory, "old", "ask-popup.local.json")
+            old.parent.mkdir()
+            with patch.object(ask_config, "LOCAL", local), patch.object(ask_config, "HERE", local.parent), patch.object(plugin_bridge, "PENDING", local.parent / "orca-settings.pending.json"), \
+                    patch.object(plugin_bridge.opencode, "refresh", lambda: None), \
+                    patch.object(plugin_bridge.manage_hooks, "status", lambda _: {"others": [str(old.with_name("ask_popup.py"))]}):
+                for saved, kept in ((["orca.exe", "Code.exe"], ["Code.exe"]), (["Orca"], []),
+                                    (["C:\\Program Files\\Orca\\Orca.exe", "/Applications/Orca.app", "Orca.app/",
+                                      "/opt/Orca/orca-ide", "Orchestra"], ["Orchestra"])):
+                    with self.subTest(saved=saved):
+                        local.write_text(json.dumps({"SKIP_FRONT": saved}), encoding="utf-8")
+                        self.assertEqual(ask_config.load()[0]["SKIP_FRONT"], kept)  # Read from the file.
+                        ask_config.save_values({"SKIP_FRONT": saved})
+                        self.assertEqual(json.loads(local.read_text(encoding="utf-8"))["SKIP_FRONT"], kept)  # Saved.
+                # Orca's setting: the list in effect has no Orca.
+                local.write_text("{}", encoding="utf-8")
+                got = plugin_bridge.apply({"skipApps": "orca.exe\nCode.exe"})
+                code = "Code.exe" if os.name == "nt" else "Code"
+                self.assertEqual(got["values"]["skipApps"], code)
+                # An older copy's settings taken over on the first start.
+                local.unlink()
+                old.write_text('{"SKIP_FRONT": ["Orca.app", "Code.exe"], "ORCA_OTHER_CHATS": false}', encoding="utf-8")
+                taken = plugin_bridge.init({})["values"]
+                self.assertEqual((taken["skipApps"], taken["orcaOtherChats"]), ("Code.exe", False))
+                self.assertEqual(json.loads(local.read_text(encoding="utf-8"))["SKIP_FRONT"], ["Code.exe"])
+                # The window's list of running apps never offers Orca.
+                with patch.object(ask_settings, "visible_apps", lambda: ["Code", "Orca", "orca-ide"]):
+                    self.assertEqual(ask_settings.running_apps(), ["Code"])
+                    # The settings window: Orca can still be picked as the app "Answer in the app" brings forward.
+                    with patch.object(ask_settings, "hooks", lambda *args: {}):
+                        form = ask_popup.settings_spec(ask_settings.to_form(ask_config.load()[0]), "en",
+                                                       Path(directory, "settings.json"))["form"]
+                    self.assertEqual((form["apps"], form["focus_apps"]), (["Code"], ["Code", "Orca", "orca-ide"]))
+        self.assertEqual(ask_config.default_values()["SKIP_FRONT"], [])
+        self.assertTrue(ask_config.default_values()["ORCA_OTHER_CHATS"])
 
     def test_hook_status_finds_other_copies(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -676,7 +752,7 @@ class PreviewTests(unittest.TestCase):
 class OpenChatTests(unittest.TestCase):
     """The Orca CLI calls behind a row of the history and "Answer in the app"."""
 
-    def open(self, cwd, *replies):
+    def open(self, cwd, *replies, sid="s1"):
         calls = []
 
         def run(command, **_):
@@ -686,7 +762,7 @@ class OpenChatTests(unittest.TestCase):
 
         with patch.multiple(ask_popup, create=True, mode="plugin", log=lambda _: None), \
                 patch.object(ask_popup.subprocess, "run", run):
-            return ask_popup.open_chat("s1", cwd), calls
+            return ask_popup.open_chat(sid, cwd), calls
 
     def test_bot_chat(self):
         self.assertEqual(self.open("C:\\Users\\me\\.orca\\bots\\nora"),
@@ -703,6 +779,44 @@ class OpenChatTests(unittest.TestCase):
     def test_the_reason_is_returned(self):
         gone = {"ok": False, "error": {"message": "No agent s1"}}
         self.assertEqual(self.open("C:\\work", gone)[0], "No agent s1")
+
+    def test_a_group_room_member_chat_is_left_to_the_room(self):
+        # Orca would open the bot's own chat in place of the room, so no CLI call; the reason goes to the panel.
+        member = "bot-group-member-1a2b"
+        for language, reason in (("en", "Open the group room in Orca"), ("ko", "단톡방에서 확인해 주세요")):
+            with self.subTest(language=language), \
+                    patch.object(ask_config, "load", lambda: (ask_config.default_values() | {"LANGUAGE": language}, None)):
+                for cwd in ("C:\\Users\\me\\.orca\\bots\\nora", "C:\\work", ""):
+                    self.assertEqual(self.open(cwd, sid=member), (reason, []))
+                    self.assertEqual(self.open(cwd, sid="orca_session_id:" + member), (reason, []))
+                with patch.object(ask_popup.subprocess, "run", side_effect=AssertionError("ran the CLI")):
+                    # Shown in the panel as where to answer, not as a failure.
+                    self.assertEqual(plugin_bridge.chat({"chat": member, "cwd": "C:\\work"}), {"error": "", "notice": reason})
+
+    def test_a_real_failure_reaches_the_panel_as_an_error(self):
+        gone = {"ok": False, "error": {"message": "No agent s1"}}
+
+        def run(command, **_):
+            return subprocess.CompletedProcess(command, 1, json.dumps(gone).encode(), b"")
+        with patch.multiple(ask_popup, create=True, mode="plugin", log=lambda _: None), \
+                patch.object(ask_popup.subprocess, "run", run):
+            self.assertEqual(plugin_bridge.chat({"chat": "s1", "cwd": "C:\\work"}), {"error": "No agent s1"})
+
+    def test_a_closed_terminal_reaches_the_panel_in_plain_words(self):
+        for language, closed in (("en", "The terminal that asked is closed, so it can't be opened."),
+                                 ("ko", "질문한 터미널이 닫혀 있어 열 수 없습니다.")):
+            for item, code, why in (({"terminal": "t"}, "terminal_exited", closed),
+                                    ({"terminal": "t"}, "terminal_handle_stale", closed),
+                                    ({"terminal": "t"}, "runtime_unavailable", "from the CLI"),  # Not closed.
+                                    ({"chat": "s1"}, "terminal_exited", "from the CLI")):  # Not from "terminal switch".
+                def run(command, **_):
+                    reply = {"ok": False, "error": {"code": code, "message": "from the CLI"}}
+                    return subprocess.CompletedProcess(command, 1, json.dumps(reply).encode(), b"")
+                with self.subTest(language=language, item=item, code=code), \
+                        patch.multiple(ask_popup, create=True, mode="plugin", log=lambda _: None), \
+                        patch.object(ask_popup.subprocess, "run", run), \
+                        patch.object(ask_config, "load", lambda: (ask_config.default_values() | {"LANGUAGE": language}, None)):
+                    self.assertEqual(plugin_bridge.chat(item), {"error": why})
 
 
 
@@ -1163,6 +1277,71 @@ class OtherAgentTests(unittest.TestCase):
         page = ask_popup.ui_page(spec)
         self.assertIn('"view": true', page)
         self.assertIn('"agent": "Codex"', page)
+
+
+class GroupRoomTests(unittest.TestCase):
+    """A bot group room's member chat (bot-group-member-...): Orca doesn't yet post a reply typed in a popup to the
+    room, so a spoken question only points there; a choice question is answered in the same turn and stays as it was."""
+    MEMBER = "bot-group-member-1a2b"
+    STOP = {"hook_event_name": "Stop", "last_assistant_message": "Should I keep the old file?"}
+    PRE = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+           "tool_input": {"questions": [{"question": "Keep the old file?", "options": [{"label": "Yes"}, {"label": "No"}]}]}}
+
+    def hook(self, mode, data, window, chat, language="en", focus=None):
+        shown, board = [], []
+
+        def run_ui(spec, session=None, live_id=None):
+            shown.append(spec)
+            return window
+        config = ask_config.default_values() | {"LANGUAGE": language} | ({} if focus is None else {"FOCUS_APP": focus})
+        given = {"session_id": "room-" + uuid4().hex, "cwd": "", **data}
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(ask_popup, "run_ui", run_ui), patch.object(ask_popup, "front_exe", lambda: ""), \
+                patch.object(ask_popup, "idle_sec", lambda: 0), patch.object(sys, "argv", ["ask_popup.py", mode]), \
+                patch.object(ask_popup.ask_config, "load", lambda: (config, None)), \
+                patch.object(ask_popup, "board_put", lambda spec, answerable: board.append(answerable)), \
+                patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": chat}), \
+                patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(given).encode()))), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = ask_popup.main()
+        return code, shown, board, out.getvalue(), err.getvalue()
+
+    def test_a_spoken_question_only_points_to_the_room(self):
+        for language, room, button in (("en", "Answer this one in the group room", "Open Orca"),
+                                       ("ko", "이 질문은 단톡방에서 답해 주세요", "Orca 열기")):
+            with self.subTest(language=language):
+                code, shown, board, out, err = self.hook("stop", self.STOP, {"skip": True}, self.MEMBER, language)
+                self.assertEqual((code, out, err), (0, "", ""))  # The Stop hook ends with no answer.
+                self.assertTrue(shown[0]["view"])
+                self.assertEqual(shown[0]["labels"]["question"], room)
+                self.assertEqual(shown[0]["labels"]["skip"], button)  # The room can't be opened: only Orca comes forward.
+                self.assertEqual(board, [False])  # On the board as a question it can't answer.
+                self.assertIn('"view": true', ask_popup.ui_page(shown[0]))
+
+    def test_open_orca_brings_orca_forward_whatever_the_app_to_bring_forward(self):
+        for focus in ("Code", "", "Orca"):
+            with self.subTest(focus=focus):
+                _, shown, _, _, _ = self.hook("stop", self.STOP, {"skip": True}, self.MEMBER, focus=focus)
+                self.assertEqual(shown[0]["focus_app"], "Orca")  # Each window raises it by Orca's own name.
+        _, shown, _, _, _ = self.hook("stop", self.STOP, {"answer": "Keep it"}, "chat-a", focus="Code")
+        self.assertEqual(shown[0]["focus_app"], "Code")  # Other questions go by the setting as before.
+
+    def test_a_choice_question_from_the_room_is_still_answered_in_the_popup(self):
+        code, shown, board, out, _ = self.hook("pre", self.PRE, {"answers": {"Keep the old file?": "Yes"}}, self.MEMBER)
+        self.assertEqual(code, 0)
+        self.assertFalse(shown[0].get("view"))
+        self.assertEqual(board, [True])
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["updatedInput"]["answers"], {"Keep the old file?": "Yes"})
+
+    def test_other_chats_answer_a_spoken_question_as_before(self):
+        for chat in ("chat-a", "orca_session_id:chat-a", ""):
+            with self.subTest(chat=chat):
+                code, shown, board, _, err = self.hook("stop", self.STOP, {"answer": "Keep it"}, chat)
+                self.assertEqual(code, 2)
+                self.assertFalse(shown[0].get("view"))
+                self.assertEqual(shown[0]["labels"]["question"], "Question")
+                self.assertEqual(board, [True])
+                self.assertIn("Keep it", err)
 
 
 class OpenCodeFileTests(unittest.TestCase):

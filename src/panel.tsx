@@ -8,8 +8,8 @@ import { texts } from './texts'
 
 const state = atom<State | null>(null)
 const failed = atom('')
-/** Why the last press in the list did nothing. */
-const openError = atom<{ what: 'chat' | 'draft' | 'pause'; why: string } | null>(null)
+/** Why the last press in the list did nothing, or, with notice, what to do instead (a bot group room's chat). */
+const openError = atom<{ what: 'chat' | 'draft' | 'pause'; why: string; notice?: boolean } | null>(null)
 /** The settings' folded groups, and the fields in each. */
 const GROUPS = {
   skipGroup: ['skipApps', 'skipFolders'],
@@ -36,13 +36,16 @@ type T = (typeof texts)['en']
 
 async function open(what: 'chat' | 'draft', id: string) {
   set(openError, null)
-  let why
+  let why, notice
   try {
-    why = (await plugin.request(what, { id })).error
+    const got: { error?: string; notice?: string } = await plugin.request(what, { id })
+    why = got.error
+    notice = got.notice
   } catch (error) {
     why = String((error as Error).message)
   }
   if (why) set(openError, { what, why })
+  else if (notice) set(openError, { what, why: notice, notice: true })
 }
 
 async function pause(paused: boolean) {
@@ -169,6 +172,11 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
     <Stack gap="md">
       <Box paddingX="sm"><Stack gap="md">
         <Heading level={1}>{t.settings}</Heading>
+        <Field label={t.language}>
+          <Select label={t.language} labelHidden value={v.language} onChange={(x) => put('language', x)}
+            options={[{ value: 'en', label: 'English' }, { value: 'ko', label: '한국어' }]} />
+        </Field>
+        <Separator />
         <Stack gap="sm">
           <RadioGroup label={t.notify} value={v.skipWordsOn ? 'skip' : 'all'} onChange={(x) => put('skipWordsOn', x === 'skip')}
             options={[{ value: 'all', label: t.notifyAll }, { value: 'skip', label: t.notifySkip }]} />
@@ -179,15 +187,15 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
           ) : null}
         </Stack>
         <Separator />
-        <Field label={t.language}>
-          <Select label={t.language} labelHidden value={v.language} onChange={(x) => put('language', x)}
-            options={[{ value: 'en', label: 'English' }, { value: 'ko', label: '한국어' }]} />
-        </Field>
+        <Stack gap="xs">
+          <Switch label={t.orcaOtherChats} checked={v.orcaOtherChats} onChange={(on) => put('orcaOtherChats', on)} />
+          <Text size="xs" muted>{v.orcaOtherChats ? t.orcaOtherChatsOn : t.orcaOtherChatsOff}</Text>
+        </Stack>
         <Separator />
       </Stack></Box>
       {group('skipGroup', <>
-        <Field label={t.skipApps} description={t.onePerLine} error={f.errors.skipApps}>
-          <Stack gap="xs">
+        <Field label={t.skipApps} description={t.appsHelp} error={f.errors.skipApps}>
+          <Stack gap="sm">
             <Textarea label={t.skipApps} labelHidden rows={3} value={v.skipApps} invalid={!!f.errors.skipApps} onChange={(x) => put('skipApps', x)} />
             {f.apps.length ? (
               <Select label={t.addApp} labelHidden value="" placeholder={t.addApp} onChange={addApp}
@@ -213,7 +221,7 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
       <Box paddingX="sm"><Stack gap="md">
         <Separator />
         {f.error ? <Callout tone="danger" title={t.saveFailed}>{f.error}</Callout> : null}
-        <Row gap="xs">
+        <Row gap="sm">
           <Button size="sm" variant="solid" tone="accent" disabled={read(busy)} onPress={save}>{t.save}</Button>
           <Button size="sm" variant="ghost" disabled={read(busy)} onPress={() => { set(form, null); set(asking, false) }}>{t.cancel}</Button>
         </Row>
@@ -317,7 +325,7 @@ export default function Panel() {
             <Box shrink={false}><Switch label={s.paused ? t.off : t.on} checked={!s.paused} onChange={(on) => pause(!on)} /></Box>
             <Button size="sm" variant="ghost" tooltip={t.previewHelp} onPress={() => plugin.request('preview')}>{t.preview}</Button>
           </Row>
-          {notOpened ? <Callout tone="danger" title={{ chat: t.chatFailed, draft: t.draftFailed, pause: t.pauseFailed }[notOpened.what]}>{notOpened.why}</Callout> : null}
+          {notOpened?.notice ? <Callout>{notOpened.why}</Callout> : notOpened ? <Callout tone="danger" title={{ chat: t.chatFailed, draft: t.draftFailed, pause: t.pauseFailed }[notOpened.what]}>{notOpened.why}</Callout> : null}
         </Stack></Box>
         <Stack gap="xs">
           {s.history.length ? (

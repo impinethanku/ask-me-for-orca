@@ -12,12 +12,14 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
 import ask_config
 import lifecycle
 import live
+import orca_tab
 from ask_popup_question import has_word, is_question, tail_lines
 from popup_session import PopupSession
 
@@ -464,9 +466,50 @@ def asker_color(cwd=None):
     return AV_COLORS[sum(map(ord, name)) % len(AV_COLORS)]
 
 
+def orca_exe():
+    """Orca's CLI, for open_chat and terminal_tab."""
+    return os.environ.get("ORCA_CLI_COMMAND") or (lifecycle.orca_cli() if os.name != "nt" else "") or "orca"
+
+
+def terminal_tab(terminal):
+    """The tab id of the terminal a hook names by its handle ("term_..."), from result.terminal.tabId of
+    `orca terminal show`, or "" when that can't be told. One call of at most 5 seconds; never raises."""
+    try:
+        r = subprocess.run([orca_exe(), "terminal", "show", "--terminal", terminal, "--json"], capture_output=True,
+                           timeout=5, creationflags=NO_WINDOW if os.name == "nt" else 0)
+        j = json.loads(r.stdout.decode("utf-8", "replace"))
+        tab = j.get("result", {}).get("terminal", {}).get("tabId") if not r.returncode and j.get("ok", True) else None
+    except Exception as error:
+        log(f"{mode} terminal tab not known: {error!r}")
+        return ""
+    return tab if isinstance(tab, str) else ""
+
+
+def asker(chat):
+    """What shows the one that asked in Orca (orca_tab.asker), worked out once for each popup. With no chat id, an
+    agent in a terminal is known by its tab: a hook's own ORCA_TAB_ID; for "ask", the worker's terminal handle, or the
+    tab OpenCode gave (the popup's own environment is the worker's or OpenCode's, not the terminal's)."""
+    tab = ""
+    if not orca_tab.usable(chat):
+        if mode != "ask":
+            tab = os.environ.get("ORCA_TAB_ID", "")
+        elif data.get("terminal") and not data.get("tab"):  # OpenCode gives both: its tab needs no call to Orca.
+            tab = terminal_tab(str(data["terminal"]))
+        else:
+            tab = data.get("tab") or ""
+    try:
+        return orca_tab.asker(chat, tab)
+    except Exception as error:
+        log(f"{mode} asker not known: {error!r}")
+        return frozenset()
+
+
+TERMINAL_CLOSED = ("terminal_exited", "terminal_handle_stale")  # The CLI's error codes for a terminal that is gone.
+
+
 def open_chat(sid, cwd, terminal=""):
     """Show the chat a question came from in Orca. Returns "" or why it could not be opened."""
-    exe = os.environ.get("ORCA_CLI_COMMAND") or (lifecycle.orca_cli() if os.name != "nt" else "") or "orca"
+    exe = orca_exe()
 
     def run(*args):
         r = subprocess.run([exe, *args, "--json"], capture_output=True, timeout=15,
@@ -476,7 +519,11 @@ def open_chat(sid, cwd, terminal=""):
         except ValueError:
             j = {}
         if r.returncode or not j.get("ok", True):
-            raise OSError((j.get("error") or {}).get("message") or f"orca {args[0]} exit {r.returncode}")
+            error = j.get("error") or {}
+            if args[:2] == ("terminal", "switch") and error.get("code") in TERMINAL_CLOSED:
+                log(f"{mode} terminal switch: {error['code']}")
+                raise OSError(ask_config.LABELS[ask_config.load()[0]["LANGUAGE"]]["terminal_closed"])
+            raise OSError(error.get("message") or f"orca {args[0]} exit {r.returncode}")
         return j.get("result") or {}
 
     try:
@@ -486,6 +533,11 @@ def open_chat(sid, cwd, terminal=""):
             return ""
         if not sid:
             raise OSError("This question did not come from an Orca chat.")
+        if sid.startswith(orca_tab.GROUP_CHAT):
+            # A bot group room's hidden member chat: "bot chats open" opens the bot's own chat instead of the room
+            # (waiting on Orca PR #TBD). The popup window already brought Orca forward. Lift this once Orca opens
+            # the room.
+            return ask_config.LABELS[ask_config.load()[0]["LANGUAGE"]]["room_open"]
         if re.search(r"[\\/]\.orca[\\/]bots[\\/][^\\/]", cwd, re.IGNORECASE):
             # A bot's home is a folder workspace, which "worktree activate" refuses. This also reopens a closed chat.
             run("bot", "chats", "open", sid, "--bot", project_name(cwd), "--focus")
@@ -569,6 +621,54 @@ def front_exe():
         return ""
 
 
+def started(live_id):
+    """An answer was started in the popup (an option picked, words typed, an image pasted): the same markers as
+    live.protected, read without leaving the hold that would mark a normal answer as late."""
+    return live.path(live_id, "typing").exists() or live.path(live_id, "hold").exists()
+
+
+def orca_in_front(front=None):
+    """Orca is the front window. front_exe() gives orca.exe on Windows, Orca on macOS and orca on Linux."""
+    return re.sub(r"(?i)\.exe$", "", front_exe() if front is None else front) == "orca"
+
+
+def orca_front_known():
+    """orca_in_front(), or None when the front window can't be told: not knowing is not having been in another app."""
+    front = front_exe()
+    return orca_in_front(front) if front else None
+
+
+def other_chat_open(front, places):
+    """Orca is in front and the place that asked (asker: its chat, its group room or thread, its terminal) is surely
+    not on screen, and the switch (ORCA_OTHER_CHATS) says to ask then. This alone decides while Orca is in front; Orca
+    is never on the app list (ask_config.without_orca). One read of Orca's record (orca_tab.on_screen). On screen are
+    only other places or tabs that show none (a file, a browser): the popup appears. The place that asked in any group
+    of a split screen, nothing in Orca that shows it, and anything not known (a record that can't be read or has
+    another shape, a room or terminal tab not found, the floating panel) keep it back. With the switch off, it always
+    stays."""
+    if not config["ORCA_OTHER_CHATS"] or not orca_in_front(front):
+        return False
+    try:
+        return orca_tab.on_screen(places) is False
+    except Exception as error:
+        log(f"{mode} open chat not known: {error!r}")
+        return False
+
+
+def watch_later(find, elsewhere):
+    """A list that holds None until find() has given the places (find may wait seconds for Orca's CLI), then their
+    Watch. elsewhere: another app was in front when the popup appeared, so the user was seen elsewhere (Watch.left)
+    even if they are back in Orca by the time the places are known."""
+    found = [None]
+
+    def look():
+        watch = orca_tab.Watch(find(), orca_front_known)
+        watch.left = elsewhere
+        found[0] = watch
+    threading.Thread(target=look, daemon=True).start()
+    return found
+
+
 def ui_page(spec):
     """WebView2판 창 HTML 한 장: ask_ui.html에 spec(본문·질문은 HTML로 바꿔서)을 넣는다."""
     import ask_md
@@ -640,6 +740,8 @@ def run_ui(spec, session=None, live_id=None):
             cleanup.callback(live.clear_typing, live_id)
         sp, op = Path(directory, "spec.json"), Path(directory, "out.json")
         uspec = ui_spec({**spec, "fold": True} if live_id else spec)
+        find_places = uspec.pop("find_places", None)  # Only for here: the window's file is JSON.
+        elsewhere = uspec.pop("elsewhere", False)  # Only for here too.
         uspec["draft_dir"] = spec.get("attach_dir", "")  # Where an unsent draft is kept if the time runs out.
         uspec["restore"] = str(Path(directory, "restore.json"))
         uspec["board_draft"] = str(Path(directory, "board_draft"))
@@ -667,6 +769,15 @@ def run_ui(spec, session=None, live_id=None):
             uis.insert(0, UI_WV)
         protected = False
         closed_at = None
+        # The user came back to Orca and opened the chat, room or terminal that asked: the popup closes as for "Answer
+        # in the app", unless an answer was started in it. Coming back, not being there already (orca_tab.Watch). Only
+        # popups from Orca; never settings or the preview.
+        back = orca_tab.Watch(spec.get("places"), orca_front_known) if session and live_id and spec.get("places") else None
+        if back and elsewhere:
+            # The record said so as the popup appeared, even if the user was just back and Orca had not written that yet
+            # (it writes a change of view up to 0.2 s later): the watch's own first read may already find the chat.
+            back.left = True
+        late = None  # The same watch, once find_places has found the places beside the open window.
 
         def should_close():
             nonlocal protected, closed_at
@@ -698,6 +809,8 @@ def run_ui(spec, session=None, live_id=None):
                     creationflags=NO_WINDOW if os.name == "nt" else 0,
                 ) as process:
                     try:
+                        if find_places and session and live_id and late is None:
+                            late = watch_later(*find_places)
                         touched = 0
                         while process.poll() is None and time.monotonic() < deadline:
                             if live_id and live.path(live_id, "hold").exists():
@@ -708,6 +821,22 @@ def run_ui(spec, session=None, live_id=None):
                             if should_close():
                                 log(f"{mode} closed after app reply")
                                 return None
+                            back = back or late and late[0]
+                            # Looked at again after back(): asking for the front window can take seconds, and an
+                            # answer may have been started meanwhile.
+                            # A result already written (sent during back()) is read, not thrown away.
+                            if (back and not protected and not started(live_id) and back.back() and not started(live_id)
+                                    and not op.exists()):
+                                process.kill()  # First, so that nothing is written after the read below.
+                                process.wait()
+                                try:  # Written since the look above: read, unless the kill cut it short.
+                                    got = json.loads(op.read_text(encoding="utf-8-sig"))
+                                except (OSError, ValueError):
+                                    log(f"{mode} closed: its chat is open in Orca")
+                                    return None
+                                if live.path(live_id, "hold").exists():
+                                    got["_late"] = True
+                                return got
                             got = board_answer() if session and not spec.get("view") else None
                             if isinstance(got, dict) and got:
                                 log(f"{mode} board answer")
@@ -819,7 +948,11 @@ def popup_spec(cfg, spec, who, color, away=True):
     labels = ask_config.LABELS[cfg["LANGUAGE"]]
     focus = re.sub(r"(?i)\.exe$", "", cfg["FOCUS_APP"].strip())
     if spec.get("view"):
-        labels = labels | {"skip": labels["go"], "question": labels["view"]}
+        # A group room's chat can't be opened yet (open_chat): its button only brings Orca forward, and says so.
+        room = spec.get("room")
+        labels = labels | {"skip": labels["open_orca" if room else "go"], "question": labels["room" if room else "view"]}
+        if room:
+            focus = "Orca"  # The button says Orca, whatever FOCUS_APP is; each window raises it by its own name.
     return {
         "title": f"{who} · {labels['question']}", "who": who, "color": color,
         "labels": labels, "language": cfg["LANGUAGE"], "wait_sec": cfg["WAIT_SEC"],
@@ -834,34 +967,69 @@ def show(spec, session, away=True):
         log(f"{mode} skipped after inactivity")
         board_put(spec, False)
         return None
+    chat =data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
     front = front_exe()
-    if front in {name.casefold() for name in config["SKIP_FRONT"]}:
-        log(f"{mode} skipped in configured foreground app")
+    in_orca = orca_in_front(front)
+    # Orca in front is the switch's alone (other_chat_open); the app list is for the other apps.
+    # What shows the one that asked in Orca: worked out once, only for a popup that may appear. With another app in
+    # front it doesn't decide whether to appear, so the window opens first and run_ui works it out beside it.
+    places = None
+    if in_orca:
+        places = asker(chat) if config["ORCA_OTHER_CHATS"] else frozenset()
+        if places and mode == "ask" and not orca_tab.usable(chat) and data.get("terminal"):
+            # `orca terminal show` can take seconds: the user may be in another app by now. Not known is not that.
+            front = front_exe() or front
+            in_orca = orca_in_front(front)
+    if in_orca:
+        skip = not other_chat_open(front, places)
+    else:
+        skip = front in {name.casefold() for name in config["SKIP_FRONT"]}
+    if skip:
+        log(f"{mode} skipped {'while Orca is in front' if in_orca else 'in configured foreground app'}")
         board_put(spec, False)
         return None
-    if config["SKIP_FRONT"]:
+    if config["SKIP_FRONT"] or in_orca:
         log(f"{mode} showing, foreground app: {front or 'unknown'}")
-    chat =data.get("chat") if mode == "ask" else os.environ.get("ORCA_AGENT_SESSION_ID", "")
-    terminal = data.get("terminal") or ""
+    terminal = data.get("terminal") or ""  # Where the button and the panel's list go when there is no chat id.
+    if mode != "ask" and not orca_tab.usable(chat):
+        # A hook in a terminal knows that terminal's handle. With a chat id the handle isn't the chat's own place, and
+        # in "ask" the environment is the worker's.
+        terminal = terminal or os.environ.get("ORCA_TERMINAL_HANDLE", "")
     spec = popup_spec(config, spec, data.get("who") or project_name(), asker_color(), away)
+    # run_ui closes the popup when the user opens what shows the one that asked in Orca.
+    spec["places"] = sorted(map(list, places or ()))
     board_put(spec, not spec.get("view"))
     past = live.remember(spec, spec["who"], chat or "", data["cwd"], terminal)
     live.put(sid, spec, spec["who"])
-    got = None
+    got, why = None, ""
     try:
-        got = run_ui(spec, session, live_id=sid)
+        # With Orca in front it appears only when Orca's record says the user is elsewhere in Orca (other_chat_open).
+        shown = ({**spec, "elsewhere": in_orca} if places is not None else
+                 {**spec, "find_places": (lambda: asker(chat), bool(front))})
+        got = run_ui(shown, session, live_id=sid)
         if got and not got.get("_board") and (got.pop("_late", False) or session.cancelled() or live.path(sid, "hold").exists()):
             saved = save_late_answer(spec, got)
             if saved:
                 got["draft"] = saved
-        if got and got.get("skip") and spec["focus_app"].casefold() == "orca" and not session.cancelled():
-            open_chat(chat or "", data["cwd"], terminal)  # The window itself already brought Orca to the front.
-        return got
+        if got and got.get("skip") and spec["focus_app"].casefold() in ask_config.ORCA_APPS and not session.cancelled():
+            why = open_chat(chat or "", data["cwd"], terminal)  # The window itself already brought Orca to the front.
     finally:
         board_clear()
         live.remove(sid)
         if past and got and got.get("draft"):
             live.keep_draft(past, got["draft"])
+    if why == ask_config.LABELS[config["LANGUAGE"]]["terminal_closed"]:
+        tell(spec["who"], spec["color"], why)
+    return got
+
+
+def tell(who, color, why):
+    """Says why "Answer in the app" opened nothing, in a popup of its own with one button that only closes it."""
+    labels = ask_config.LABELS[config["LANGUAGE"]]
+    run_ui(popup_spec(config, {"mode": "text", "view": True, "text": why, "focus_app": "",
+                               "title": f"{who} · {labels['not_opened']}",
+                               "labels": labels | {"skip": labels["close"], "question": labels["not_opened"]}},
+                      who, color, away=False))
 
 
 def settings_spec(values, language, claude_settings, notice=None, errors=None):
@@ -870,13 +1038,14 @@ def settings_spec(values, language, claude_settings, notice=None, errors=None):
     labels = ask_config.LABELS[language]
     text = ask_settings.TEXT[language]
     webview = Path(UI_WV).is_file() and Path(HERE, "wv2").is_dir()
+    apps = ask_settings.visible_apps()
     return {
         "mode": "settings", "title": text["title"], "who": "Ask Me", "color": "#ffd23f",
         "labels": labels, "language": language, "wait_sec": 6 * 3600, "away_sec": 0,
         "form": {
             "text": text, "values": values, "errors": errors or {}, "notice": notice,
             "languages": ask_settings.LANGUAGES, "saved": ask_settings.to_form(ask_config.load()[0]),
-            "hooks": ask_settings.hooks(claude_settings, language), "apps": ask_settings.running_apps(),
+            "hooks": ask_settings.hooks(claude_settings, language), "apps": ask_config.without_orca(apps), "focus_apps": apps,  # Orca is left out of the skip list only.
             "resolved": str(ask_config.attach_path(values.get("ATTACH_DIR") or ".")),
             "webview": text["webview_ok" if webview else "webview_no"],
         },
@@ -978,8 +1147,8 @@ def skip_words(text):
 
 
 def ask_for_agent(session):
-    """A question from another agent: {agent, who, chat, terminal, cwd, reply, questions}. With reply the answers go
-    to stdout, one list of texts per question; without it the popup only shows the question and leads to the chat."""
+    """A question from another agent: {agent, who, chat, terminal, tab, cwd, reply, questions}. With reply the answers
+    go to stdout, one list of texts per question; without it the popup only shows the question and leads to the chat."""
     qs = [q for q in data.get("questions") or [] if isinstance(q, dict) and filled(q.get("question"))]
     if not qs or skip_words(" ".join(q["question"] for q in qs)):
         return 0
@@ -1079,7 +1248,12 @@ def handle(session_id):
             shown = shown[-3000:]
             newline = shown.find("\n")
             shown = "…" + ("\n" + shown[newline + 1:] if 0 <= newline < 400 else shown)
-        got = show({"mode": "text", "text": shown}, session, away=False) or {}
+        # A bot group room's member chat runs a reply typed here in that hidden chat only, and the room never sees
+        # it (waiting on Orca PR #TBD): the popup only shows the question. Lift this once Orca posts that reply to
+        # the room.
+        room = os.environ.get("ORCA_AGENT_SESSION_ID", "").removeprefix("orca_session_id:").startswith(orca_tab.GROUP_CHAT)
+        got = show({"mode": "text", "text": shown, **({"view": True, "room": True} if room else {})}, session,
+                   away=False) or {}
         answer = got.get("answer")
         if not answer:
             if no_x11_notice():

@@ -17,6 +17,7 @@ test('settings are kept, announced and recorded', async () => {
   assert.deepEqual(await orca.settings.get(), { language: 'en' })
   await orca.settings.set('paused', true)
   assert.deepEqual(await orca.settings.get(), { language: 'en', paused: true })
+  assert.deepEqual(host.data().settings, { language: 'en', paused: true })
   assert.deepEqual(seen, ['paused'])
   assert.deepEqual(host.callsOf('settings.set'), [{ key: 'paused', value: true }])
   assert.deepEqual(worker.refusals, [])

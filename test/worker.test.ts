@@ -58,6 +58,25 @@ const until = async (ok: () => boolean | Promise<boolean>) => {
   throw new Error('timed out')
 }
 const exists = (p: string) => access(p).then(() => true, () => false)
+// Waits until Orca's echo of the settings write at host.calls[write] has been applied, Python bridge included: the
+// echo, 300 ms after the write, starts with a settings.get after it, and a request queued after that ends only when
+// the echo has. Counted from the write itself, so an echo already over by now is found too (a slow Python start can
+// keep the test away that long). Only what Orca's own test host has too: calls and data().
+const settled = async (worker: any, host: any, write: number) => {
+  assert.ok(write >= 0, 'no settings write to wait for')
+  await until(() => host.calls.slice(write + 1).some((c: any) => c.method === 'settings.get'))
+  const { paused = false } = host.data().settings
+  await worker.request('pause', { paused })
+}
+// A start with no local settings file takes an older copy's (bridge init, from `old` above) and writes them to Orca
+// first, skipApps included: a test run on its own, or first, would count those writes as its own.
+const withLocalSettings = async () => {
+  const local = join(app, 'ask-popup.local.json')
+  await mkdir(app, { recursive: true })
+  if (!(await exists(local))) await writeFile(local, JSON.stringify({ LANGUAGE: 'en' }))
+}
+const writeOf = (host: any, key: string, value?: unknown) =>
+  host.calls.findIndex((c: any) => c.method === 'settings.set' && c.params?.key === key && (value === undefined || c.params.value === value))
 // A process id no program has: far above any a system gives out. The id of a program that just ended will not do:
 // Windows can give it to another program at once.
 const endedPid = 0x7ffffffc
@@ -87,7 +106,7 @@ ask_popup.run_ui = lambda *a, **k: None
 sys.exit(ask_popup.main())`
 const hook = (mode: string, input: object, front = 'code.exe') =>
   new Promise<number | null>((done) => {
-    const p = spawn('python', ['-c', HOOK, mode, front], { cwd: app, windowsHide: true, timeout: 20000, env: { ...process.env, ORCA_AGENT_SESSION_ID: '' } })
+    const p = spawn('python', ['-c', HOOK, mode, front], { cwd: app, windowsHide: true, timeout: 20000, env: { ...process.env, ORCA_AGENT_SESSION_ID: '', ORCA_TERMINAL_HANDLE: '' } })
     p.on('error', () => done(null))
     p.on('close', done)
     p.stdin.end(JSON.stringify({ session_id: 'sess-1', cwd: 'C:/work/demo', ...input }))
@@ -150,7 +169,7 @@ test('settings, hooks and the history', { ...windows, timeout: 90000 }, async ()
     assert.deepEqual(((await worker.request('state')) as any).history, [])
 
     // With another app in front the popup opens and stays in the history after it closes.
-    await hook('stop', { last_assistant_message: '정리했습니다.\n이 폴더를 지울까요?' }, 'orca.exe')
+    await hook('stop', { last_assistant_message: '정리했습니다.\n이 폴더를 지울까요?' }, 'notepad.exe')
     await until(async () => ((await worker.request('state')) as any).history.length === 1)
     s = await worker.request('state')
     assert.equal(s.history[0].text, '이 폴더를 지울까요?')
@@ -286,9 +305,46 @@ test('settings saved in the panel reach Orca, wrong ones do not', { ...windows, 
     await worker.request('pause', { paused: false })
     assert.equal(((await worker.request('state')) as any).paused, false)
     const again: any = await worker.request('form')
-    assert.deepEqual([again.values.popupSeconds, again.values.skipApps, again.values.language], [300, 'orca.exe\nCode.exe', 'ko'])
+    assert.deepEqual([again.values.popupSeconds, again.values.skipApps, again.values.language], [300, 'Code.exe', 'ko']) // Never Orca.
     const set = host.callsOf('settings.set').map((c: any) => JSON.stringify(c))
     assert.ok(set.some((c: string) => c.includes('popupSeconds') && c.includes('300')), set.join())
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('Orca saved in the app list stays in Orca\'s own setting, unused: the start writes nothing there', { timeout: 60000 }, async () => {
+  await withLocalSettings()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: 'orca.exe\nCode.exe', orcaOtherChats: false } })
+  const worker = await mountWorker(main, { host })
+  try {
+    await worker.request('state')
+    await worker.request('pause', { paused: false }) // Queued behind the start.
+    const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
+    assert.deepEqual(host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps'), [])
+    assert.equal(host.data().settings.skipApps, 'orca.exe\nCode.exe') // Kept for an older version put back.
+    const { values }: any = await worker.request('form')
+    assert.deepEqual([values.skipApps, values.orcaOtherChats], [code, false]) // The list in use goes without Orca.
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('a list being typed in Orca\'s settings page is not written over', { timeout: 60000 }, async () => {
+  const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
+  await withLocalSettings()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: code } })
+  // The `orca` the worker got: a change through it reaches the worker as one in Orca's settings page does.
+  let orca: any
+  const worker = await mountWorker({ ...main, default: (given: any) => main.default((orca = given)) }, { host })
+  try {
+    await worker.request('state')
+    await orca.settings.set('skipApps', `${code}\nOrca`) // On the way to "OrcaSlicer", with a pause after "Orca".
+    await settled(worker, host, writeOf(host, 'skipApps', `${code}\nOrca`))
+    const written = host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps')
+    assert.deepEqual(written.map((c: any) => c.value), [`${code}\nOrca`], JSON.stringify(written)) // Only the typing.
+    const { values }: any = await worker.request('form')
+    assert.equal(values.skipApps, code) // The list in use still goes without Orca.
   } finally {
     await worker.deactivate()
   }
@@ -1528,6 +1584,7 @@ async function handOver(stop: (host: any, off: () => void) => { module?: any, at
     }
     const handed = JSON.parse(await readFile(pending, 'utf8'))
     assert.equal(handed.values.skipApps, 'Code.exe')
+    assert.equal(handed.appsNoted, handed.before && true) // Said with what Orca had, when that was noted.
     const given = Object.fromEntries(first.callsOf('settings.set').map(({ key, value }: any) => [key, value]))
     const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults, ...given, skipApps: 'notepad.exe' } })
     let orca: any
@@ -1696,10 +1753,11 @@ for (const [what, text] of [['empty', ''], ['cut off', '{"values": {"language": 
 }
 
 // Orca's settings.set refuses a value that does not fit orca-plugin.json (too long, say) with `<key> <reason>`:
-// `refuse`, given each key Orca is to get, stands for it, and may turn the plugin off with `off`.
-async function refused(refuse: (key: string, off: () => void) => void, test: (worker: any, host: any, logs: string[]) => Promise<void>) {
+// `refuse`, given each key Orca is to get, stands for it, and may turn the plugin off with `off`. `settings` are what
+// Orca has, before and at the start.
+async function refused(refuse: (key: string, off: () => void) => void, test: (worker: any, host: any, logs: string[]) => Promise<void>, settings: object = defaults) {
   const saved = await readFile(local).catch(() => null)
-  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: defaults })
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings })
   const logs: string[] = []
   let worker: any
   const module = {
@@ -1721,7 +1779,7 @@ async function refused(refuse: (key: string, off: () => void) => void, test: (wo
   try {
     await mkdir(app, { recursive: true })
     await writeFile(local, JSON.stringify({ LANGUAGE: 'ko', SKIP_FRONT: ['Code.exe'], BOARD_SYNC: true }))
-    await writeFile(pending, JSON.stringify({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: defaults }))
+    await writeFile(pending, JSON.stringify({ values: { language: 'ko', skipApps: 'Code.exe', focusApp: 'Terminal' }, from: 'old', before: settings }))
     worker = await mountWorker(module, { host })
     await test(worker, host, logs)
   } finally {
@@ -1743,9 +1801,9 @@ test('a handed-over setting Orca refuses is logged and holds back neither the ot
     assert.equal(logs.filter((line) => line.includes('skipApps') && line.includes('skipApps is too long')).length, 1, logs.join('\n'))
     assert.equal(await exists(pending), false)
     const file = JSON.parse(await readFile(local, 'utf8'))
-    assert.deepEqual(file.SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['orca']) // What Orca kept.
+    assert.deepEqual(file.SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['Notepad']) // What Orca kept.
     assert.equal(file.LANGUAGE, 'ko')
-  })
+  }, { ...defaults, skipApps: 'Notepad.exe' })
 })
 
 test('a handed-over setting that failed because the plugin was turned off is given again', { timeout: 60000 }, async () => {
@@ -1787,6 +1845,54 @@ async function handing(file: object | null, wrap: (given: any) => object, test: 
     else await rm(local, { force: true })
   }
 }
+
+// Noted by this version (`appsNoted`), "orca.exe" was saved in Orca's settings, so "" now is a list the person emptied.
+test('an app list emptied after this version noted it is not filled again by the hand-over', { timeout: 60000 }, async () => {
+  await handing({ values: { skipApps: 'Code.exe' }, from: 'old', before: { ...defaults, skipApps: 'orca.exe' }, appsNoted: true }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps'), [])
+    assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT, [])
+    assert.equal(await exists(pending), false)
+  }, { ...defaults, skipApps: '' })
+})
+
+// skipApps' default was "orca.exe" up to 1.0.6 and is "" now. A start of 1.0.6 that did not finish giving its settings
+// leaves the app list to give: whichever of the two defaults Orca has, before and now, the list is the person's
+// untouched one, so the local file's list reaches Orca and stays in the local file.
+const appListGiven = async (host: any) => {
+  assert.deepEqual(host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps')[0], { key: 'skipApps', value: 'Code.exe' })
+  assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['Code'])
+  assert.equal(await exists(pending), false)
+}
+test('an app list noted as the old default "orca.exe" is given when Orca now has the new default', { timeout: 60000 }, async () => {
+  await handing({ values: { skipApps: 'Code.exe' }, from: 'old', before: { ...defaults, skipApps: 'orca.exe' } }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    await appListGiven(host)
+  })
+})
+test('an app list with nothing noted is given when Orca has the old default "orca.exe"', { timeout: 60000 }, async () => {
+  await handing({ values: { skipApps: 'Code.exe' }, from: 'old' }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    await appListGiven(host)
+  }, { ...defaults, skipApps: 'orca.exe' })
+})
+test('the local file standing in for a PENDING gives its app list when Orca has the old default "orca.exe"', { timeout: 60000 }, async () => {
+  await mkdir(app, { recursive: true })
+  await writeFile(pending, '') // Cut off: the local file stands in for it.
+  await handing(null, () => ({}), async (worker, host, logs) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.equal(logs.filter((line) => line.includes(pending)).length, 1, logs.join('\n'))
+    await appListGiven(host)
+  }, { ...defaults, skipApps: 'orca.exe' })
+})
+test("an app list the person changed in Orca's settings is not overwritten by the old default's hand-over", { timeout: 60000 }, async () => {
+  await handing({ values: { skipApps: 'Code.exe' }, from: 'old', before: { ...defaults, skipApps: 'orca.exe' } }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps'), [])
+    assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT.map((name: string) => name.replace(/\.exe$/, '')), ['Notepad'])
+    assert.equal(await exists(pending), false)
+  }, { ...defaults, skipApps: 'Notepad.exe' })
+})
 
 // Changed in Orca's settings while the value before it was given: the start reads Orca's settings again for each value.
 test("a setting changed in Orca's settings while another is handed over is not overwritten", { timeout: 60000 }, async () => {
@@ -2526,3 +2632,29 @@ test('a panel that could not be opened fails the command with the reason', { ...
 
 // Deactivating starts the short-lived removal watcher; it ends as soon as this folder is gone.
 after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
+
+test('a popup picked in a list from before the worker started is found in the history file', { timeout: 60000 }, async () => {
+  await withLocalSettings()
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  const history = join(app, 'history')
+  const ids = ['1700000000000000001', '1700000000000000002']
+  try {
+    await worker.request('state')
+    // Written after the list was read, so only the files have them. A group room is answered without running Orca's CLI.
+    const entry = { who: 'A', text: 'B?', created: Date.now() / 1000, cwd: '', terminal: '', draft: '' }
+    await writeFile(join(history, `${ids[0]}.json`), JSON.stringify({ ...entry, chat: 'bot-group-member-1' }))
+    const room: any = await worker.request('chat', { id: ids[0] })
+    assert.equal(room.error, '')
+    assert.ok(room.notice)
+    await writeFile(join(history, `${ids[1]}.json`), JSON.stringify({ ...entry, chat: '' }))
+    assert.match(((await worker.request('chat', { id: ids[1] })) as any).error, /Orca (chat|대화|채팅)/)
+    for (const action of ['chat', 'draft']) {
+      const gone: any = await worker.request(action, { id: '1700000000000000003' })
+      assert.match(gone.error, /out of date|오래돼/)
+    }
+    assert.match(((await worker.request('chat', { id: '../ask-popup.local' })) as any).error, /out of date|오래돼/)
+  } finally {
+    for (const id of ids) await rm(join(history, `${id}.json`), { force: true })
+    await worker.deactivate()
+  }
+})

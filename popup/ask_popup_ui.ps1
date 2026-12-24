@@ -435,7 +435,7 @@ if ($SET) {
   }
   function Add-AppPicker($key) {
     $r = New-Row
-    $apps = @($F.apps)
+    $apps = @($(if ($key -eq "FOCUS_APP") { $F.focus_apps } else { $F.apps }))
     $c = New-Combo (@($(if ($apps.Count) { $T.pick_running } else { $T.pick_none })) + $apps) ($W - (px 150))
     $c.SelectedIndex = 0; $c.Enabled = $apps.Count -gt 0; $c.Tag = $key
     $c.Add_SelectionChangeCommitted({ param($cx, $e) try { if ($cx.SelectedIndex -gt 0) { Put-App ([string]$cx.Tag) ([string]$cx.SelectedItem) }; $cx.SelectedIndex = 0 } catch { Log "pick error: $_" } })
@@ -746,11 +746,13 @@ if ($SET) {
     $form.Add_Shown({ try { $show.SelectionStart = $show.Text.Length; $show.ScrollToCaret() } catch { Log "shown error: $_" } })
   }
   $main.Controls.Add($show)
-  $main.Controls.Add((New-Label $L.answer $fSmall $SUB 0 (px 10)))
-  $box = New-Box $true 5
-  $box.ScrollBars = [System.Windows.Forms.ScrollBars]::None  # The grey Windows scroll bar looked out of place; the wheel and keys still scroll.
-  $main.Controls.Add($box)
-  $firstInput = $box
+  if (-not $spec.view) {
+    $main.Controls.Add((New-Label $L.answer $fSmall $SUB 0 (px 10)))
+    $box = New-Box $true 5
+    $box.ScrollBars = [System.Windows.Forms.ScrollBars]::None  # The grey Windows scroll bar looked out of place; the wheel and keys still scroll.
+    $main.Controls.Add($box)
+    $firstInput = $box
+  }
   $collect = {
     $a = $box.Text.Trim()
     $t = Att-Text
@@ -920,7 +922,7 @@ function Get-Draft {
       if (-not $sel -and -not $box.Text.Trim()) { continue }
       $lines += "Q: $($q.question)"; if ($sel) { $lines += "- $sel" }; if ($box.Text.Trim()) { $lines += $box.Text.Trim() }
     }
-  } elseif (-not $SET -and $box.Text.Trim()) { $lines += $box.Text }
+  } elseif (-not $SET -and $box -and $box.Text.Trim()) { $lines += $box.Text }
   if ($script:atts.Count) { $lines += (Att-Text) }
   $lines -join "`r`n"
 }

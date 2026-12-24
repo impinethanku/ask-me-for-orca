@@ -70,13 +70,15 @@ const TEXT = {
     webview: 'The WebView2 files could not be copied, so popups may use the plain Windows window. Restart the plugin after closing open popups.',
     download: 'The WebView2 files could not be downloaded from Microsoft, so popups use the plain Windows window. Check the connection, then restart the plugin.',
     xwayland: "Popups can't open here. On Linux Ask Me needs X11, and this Wayland session has no XWayland. Install XWayland (the xwayland package) and sign in again, or turn off this plugin.",
-    display: "Popups can't open here: no screen reached the agents (neither DISPLAY nor WAYLAND_DISPLAY is set). Answer in the chat, or turn off this plugin."
+    display: "Popups can't open here: no screen reached the agents (neither DISPLAY nor WAYLAND_DISPLAY is set). Answer in the chat, or turn off this plugin.",
+    stale: 'The list was out of date and has been refreshed. This question is no longer in the history.'
   },
   ko: {
     webview: 'WebView2 파일을 복사하지 못해 팝업이 기본 Windows 창으로 뜰 수 있습니다. 열린 팝업을 닫고 플러그인을 다시 시작해 주세요.',
     download: 'Microsoft에서 WebView2 파일을 받지 못해 팝업이 기본 Windows 창으로 뜹니다. 인터넷 연결을 확인한 뒤 플러그인을 다시 시작해 주세요.',
     xwayland: '여기서는 팝업을 띄울 수 없습니다. 리눅스에서 Ask Me는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 이 플러그인을 끄세요.',
-    display: '여기서는 팝업을 띄울 수 없습니다. 에이전트에 화면 정보가 전달되지 않았습니다(DISPLAY도 WAYLAND_DISPLAY도 없음). 채팅에서 답하거나 이 플러그인을 끄세요.'
+    display: '여기서는 팝업을 띄울 수 없습니다. 에이전트에 화면 정보가 전달되지 않았습니다(DISPLAY도 WAYLAND_DISPLAY도 없음). 채팅에서 답하거나 이 플러그인을 끄세요.',
+    stale: '목록이 오래돼 새로 고쳤습니다. 이 질문은 이제 기록에 없습니다.'
   }
 }
 
@@ -497,6 +499,9 @@ async function writeWhole(path, text) {
   }
 }
 
+/** skipApps' default in 1.0.6 and before ("orca.exe") and since (""). */
+const SKIP_DEFAULTS = ['orca.exe', '']
+
 /** Each setting's default in orca-plugin.json: what Orca's settings.get gives for a value never saved. */
 async function defaults() {
   const { contributes } = JSON.parse(await readFile(MANIFEST, 'utf8'))
@@ -566,6 +571,9 @@ export default async function activate(orca) {
   }
 
   // The panel shows what was saved and is in effect, never just what was asked for.
+  // Orca's own copy of the app list is not written here: one that still names Orca keeps naming it, and the list in
+  // use goes without it (ask_config.without_orca). Orca has no call that sets a value only if it is still the one read,
+  // so a write could undo what was just saved in Orca's settings page.
   async function applySettings() {
     try {
       const result = await bridge('apply', await orca.settings.get())
@@ -658,12 +666,20 @@ export default async function activate(orca) {
     if (off() || !now) return
     if (fresh) {
       pending.before = now
+      pending.appsNoted = true // Noted with "" as the app list's default: see unchanged.
       await writeWhole(PENDING, JSON.stringify(pending))
       if (off()) return
     }
     const before = pending.before ?? await defaults()
     if (off()) return
-    const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined)
+    // The app list's default was "orca.exe" before Orca came off it (1.0.6) and is "" now: Orca gives the new default
+    // for a list never saved, and keeps the old one where it was saved. So where what Orca had was noted by 1.0.6 or
+    // before, or not at all, either default is a list the person did not change, and the local file's list is given: a
+    // list put back to "" since can't be told from that. Noted by this version (`appsNoted`), a list that differs was
+    // changed by the person, one emptied too; any such list, and any other than a default, is kept.
+    const untouched = (value) => SKIP_DEFAULTS.includes(value)
+    const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined) ||
+      (key === 'skipApps' && !pending.appsNoted && untouched(now[key]) && untouched(before[key]))
     const took = []
     let writing = true
     // A PENDING that could not be read is not written over: what the local file gives in its place is in STOOD_IN.
@@ -860,8 +876,18 @@ export default async function activate(orca) {
   })
   for (const action of ['chat', 'draft']) {
     orca.panels.handle(action, async ({ id }) => {
-      const item = state.history.find((one) => one.id === id)
-      return bridge(action, item ? JSON.parse(await readFile(join(HISTORY, `${id}.json`), 'utf8')) : {})
+      await afterStart()
+      // The file, not state.history: a panel can still show a list from before this worker started.
+      let item
+      if (/^[\w-]+$/.test(id)) {
+        item = await readFile(join(HISTORY, `${id}.json`), 'utf8').then(JSON.parse, (error) => {
+          if (error.code !== 'ENOENT') throw error
+        })
+      }
+      if (item) return bridge(action, item)
+      shown = '' // Sent again even when nothing changed here: the panel's list is the old one.
+      await refresh()
+      return { error: TEXT[state.language].stale }
     })
   }
   orca.panels.handle('form', async () => (await afterStart(), bridge('form')))

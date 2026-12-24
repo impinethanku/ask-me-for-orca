@@ -75,6 +75,7 @@ On Linux under Wayland (through XWayland), Ask Me can't tell when you're away, s
 | **Fold it** | Shrinks to an icon and keeps what you typed. Click the icon to open it again. | Still waiting for you |
 | **Close it** (× or `Esc`) | Gone for good | Waits in the chat |
 | **Answer in the chat** | Closes by itself, or stays open if you've started an answer | Answered |
+| **Open that chat in Orca** | Closes by itself after a moment, or stays open if you've started an answer. On Linux under Wayland it can also stay open when you come back from another app. | Waits in the chat |
 | **Run out of time** | Closes and saves what you typed | Waits in the chat |
 
 Several folded popups line up without covering each other.
@@ -83,7 +84,7 @@ Several folded popups line up without covering each other.
 
 ## When it stays closed
 
-- Orca is already in front, or any other app on your skip list.
+- Orca is in front with the chat that asked open, or an app on your skip list is in front. While you're in Orca, a question from another chat still pops up, also while a terminal, file or browser tab is open; turn off **Show other chats' questions in Orca** and no questions pop up while you use Orca. Also while you're in Orca, a question from a bot group room or from an agent in a terminal pops up only when that room, its thread or that terminal isn't on screen, as with a chat. A question asked while Ask Me can't tell whether it's on screen stays in Orca. With more than one Orca window open, Ask Me can't tell which chat is on screen, so no questions pop up while you use Orca. On Linux under Wayland, Ask Me may not see that Orca is in front, so popups can open while you use Orca, even with that switch off. While you use another app, a group room's question does pop up: you can answer its options in the popup, and a written question is only shown there, to answer in the room.
 - The chat is in a folder you skip, or the question has a word you skip. Upper and lower case don't matter.
 - You switched popups off in the panel.
 
@@ -127,7 +128,7 @@ Press **Preview popup** to see one right away.
 
 Press **Settings** in the panel. The same settings are in Orca Settings → Plugins → Ask Me.
 
-<img src="media/settings-1.png" alt="The first half of the settings with each one explained: which questions, language, skipped apps, add a running app, and skipped folders">
+<img src="media/settings-1.png" alt="The first half of the settings with each one explained: language, which questions, other chats' questions in Orca, skipped apps, add a running app, and skipped folders">
 
 <img src="media/settings-2.png" alt="The second half of the settings with each one explained: time limit, two away times, answer in the app, image folder, and disconnect">
 
@@ -177,7 +178,7 @@ On Windows the popup uses the WebView2 runtime, and without it a plain Windows w
 <details>
 <summary><b>Remove it</b></summary>
 
-1. In the panel, press **Settings**, then **Disconnect from Claude Code**. This takes the four hooks out. If **Answer OpenCode in the popup** is on, turn it off too.
+1. In the panel, press **Settings**, then **Disconnect Claude Code**. This takes the four hooks out. If **Answer OpenCode in the popup** is on, turn it off too.
 2. Remove the plugin in Orca Settings → Plugins.
 3. Delete `~/.ask-popup-orca`.
 

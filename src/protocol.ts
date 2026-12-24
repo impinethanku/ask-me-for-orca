@@ -12,6 +12,7 @@ export type Settings = {
   language: string
   paused: boolean
   skipApps: string
+  orcaOtherChats: boolean
   skipFolders: string
   skipWordsOn: boolean
   skipWords: string
@@ -46,7 +47,7 @@ export type State = {
 declare module 'orca' {
   interface PluginRequests {
     state: { input: undefined; output: State }
-    chat: { input: { id: string }; output: { error?: string } }
+    chat: { input: { id: string }; output: { error?: string; notice?: string } }
     draft: { input: { id: string }; output: { error?: string } }
     form: { input: undefined; output: { values: Settings; apps: string[]; exe: string } }
     pause: { input: { paused: boolean }; output: { error?: string } }

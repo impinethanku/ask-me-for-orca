@@ -4,11 +4,15 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 LOCAL = HERE / "ask-popup.local.json"
 DEFAULTS = HERE / "ask-popup.defaults.json"
+# Beside LOCAL, there while the ORCA_OTHER_CHATS switch is off. Not a key in LOCAL: an older Ask Me refuses a key it
+# doesn't know and drops the whole file, so rolling back would lose the skipped apps, folders and words.
+OTHER_CHATS_OFF = "ask_popup.orca_other_chats_off"
 # Written each time Claude Code runs one of this folder's hooks. The settings window shows it as the live check.
 LAST_CALL = Path(os.environ.get("ASK_POPUP_LASTCALL") or HERE / "ask-popup.lastcall")  # The variable is for tests.
 
@@ -19,7 +23,10 @@ LABELS = {
     "en": {
         "question": "Question", "questions": "Questions", "close": "Close (Esc)",
         "send": "Send", "skip": "Answer in the app", "go": "Go to the chat", "view": "Answer in the chat", "note": "Free text / note",
+        "room": "Answer this one in the group room", "room_open": "Open the group room in Orca", "open_orca": "Open Orca",
         "draft_gone": "The file was moved or deleted.",
+        "terminal_closed": "The terminal that asked is closed, so it can't be opened.",
+        "not_opened": "Not opened",
         "pick_first": "Pick an option or type an answer.", "type_first": "Type an answer or paste an image.",
         "away_note": "Closes after {time} with no input", "minutes": "{n} min", "seconds": "{n} s",
         "memo": "note", "answer": "Answer", "paste": "Paste an image with Ctrl+V",
@@ -33,7 +40,10 @@ LABELS = {
     "ko": {
         "question": "질문", "questions": "질문", "close": "닫기 (Esc)",
         "send": "보내기", "skip": "앱에서 답할게요", "go": "채팅으로 가기", "view": "답은 채팅에서", "note": "직접 입력 / 메모",
+        "room": "이 질문은 단톡방에서 답해 주세요", "room_open": "단톡방에서 확인해 주세요", "open_orca": "Orca 열기",
         "draft_gone": "파일이 옮겨졌거나 삭제됐습니다.",
+        "terminal_closed": "질문한 터미널이 닫혀 있어 열 수 없습니다.",
+        "not_opened": "열지 못했습니다",
         "pick_first": "항목을 고르거나 답을 입력해 주세요.", "type_first": "답을 입력하거나 사진을 붙여 넣어 주세요.",
         "away_note": "{time} 동안 입력이 없으면 닫힙니다", "minutes": "{n}분", "seconds": "{n}초",
         "memo": "메모", "answer": "답", "paste": "사진은 Ctrl+V로 붙여 넣을 수 있어요",
@@ -45,6 +55,18 @@ LABELS = {
         "save_fail": "보내지 못했어요. 사진을 저장할 수 없습니다. 폴더를 확인하고 다시 보내거나 사진을 빼고 보내세요. ({why})",
     },
 }
+
+
+ORCA_APPS = {"orca", "orca-ide"}  # orca-ide is Orca's program name on Linux.
+
+
+def without_orca(apps):
+    """The app list less Orca, however it was written: orca, Orca.exe, Orca.app or a full path. Whether a question pops
+    up while Orca is in front is the ORCA_OTHER_CHATS switch's to decide, so an older list's Orca is dropped."""
+    def name(app):
+        last = re.split(r"[\\/]", app.strip().strip('"').strip().rstrip("\\/"))[-1]
+        return re.sub(r"(?i)\.(exe|app)$", "", last).strip().casefold()
+    return [app for app in apps if name(app) not in ORCA_APPS]
 
 
 class SettingError(ValueError):
@@ -65,6 +87,7 @@ def validate(values, defaults):
         if isinstance(value, list) and any(not isinstance(item, str) or not item for item in value):
             raise SettingError(key, f"{key} must contain nonempty strings.")
     config = defaults | values
+    config["SKIP_FRONT"] = without_orca(config["SKIP_FRONT"])
     # The installed hooks allow 1600 seconds including setup and fallback.
     for key in ("WAIT_SEC", "IDLE_SKIP", "AWAY_SEC"):
         minimum = 1 if key == "WAIT_SEC" else 0
@@ -80,11 +103,14 @@ def validate(values, defaults):
 def load():
     defaults = json.loads(DEFAULTS.read_text(encoding="utf-8-sig"))
     try:
-        return validate(json.loads(LOCAL.read_text(encoding="utf-8-sig")), defaults), None
+        config, error = validate(json.loads(LOCAL.read_text(encoding="utf-8-sig")), defaults), None
     except FileNotFoundError:
-        return defaults, None
-    except (OSError, ValueError) as error:
-        return defaults, str(error)
+        config, error = defaults, None
+    except (OSError, ValueError) as failed:
+        config, error = defaults, str(failed)
+    if LOCAL.with_name(OTHER_CHATS_OFF).exists():
+        config["ORCA_OTHER_CHATS"] = False
+    return config, error
 
 
 def record_call(event):
@@ -109,15 +135,20 @@ def save(text):
 
 
 def save_values(values):
-    """Write the local file. Keys already in it and values that differ from the defaults are kept."""
+    """Write the local file. Keys already in it and values that differ from the defaults are kept. The
+    ORCA_OTHER_CHATS switch is a file of its own (OTHER_CHATS_OFF), changed after the local file: if that fails, the
+    rest stays saved, the switch keeps its old value and the OSError reaches the caller."""
     base = default_values()
     validate(values, base)
+    if "SKIP_FRONT" in values:
+        values = values | {"SKIP_FRONT": without_orca(values["SKIP_FRONT"])}
     try:
         existing = json.loads(LOCAL.read_text(encoding="utf-8-sig"))
         existing = existing if isinstance(existing, dict) else {}
     except (OSError, ValueError):
         existing = {}
-    kept = {key: value for key, value in values.items() if key in existing or base.get(key) != value}
+    kept = {key: value for key, value in values.items()
+            if key != "ORCA_OTHER_CHATS" and (key in existing or base.get(key) != value)}
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=HERE, delete=False) as file:
         temporary = Path(file.name)
         json.dump(kept, file, ensure_ascii=False, indent=2)
@@ -126,3 +157,7 @@ def save_values(values):
         temporary.replace(LOCAL)
     finally:
         temporary.unlink(missing_ok=True)
+    if values.get("ORCA_OTHER_CHATS") is False:
+        LOCAL.with_name(OTHER_CHATS_OFF).touch()
+    elif "ORCA_OTHER_CHATS" in values:
+        LOCAL.with_name(OTHER_CHATS_OFF).unlink(missing_ok=True)

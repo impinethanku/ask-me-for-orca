@@ -42,21 +42,6 @@
     ],
     "settings": [
       {
-        "key": "skipWordsOn",
-        "title": "Skip questions with these words",
-        "description": "A question that contains one of the words below stays in the app without a popup.",
-        "type": "boolean",
-        "default": false
-      },
-      {
-        "key": "skipWords",
-        "title": "Skip questions with these words",
-        "description": "One per line. Used when \"Skip questions with these words\" is on.",
-        "type": "string",
-        "multiline": true,
-        "default": ""
-      },
-      {
         "key": "language",
         "title": "Language",
         "description": "Language of the popup and the side panel.",
@@ -72,6 +57,21 @@
         "default": "en"
       },
       {
+        "key": "skipWordsOn",
+        "title": "Skip questions by keyword",
+        "description": "A question that contains one of the words below stays in the app without a popup.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "skipWords",
+        "title": "Skip questions by keyword",
+        "description": "One per line. Used when \"Skip questions by keyword\" is on.",
+        "type": "string",
+        "multiline": true,
+        "default": ""
+      },
+      {
         "key": "paused",
         "title": "Pause popups",
         "description": "No popup opens while this is on. Answer in Orca as usual.",
@@ -79,12 +79,19 @@
         "default": false
       },
       {
+        "key": "orcaOtherChats",
+        "title": "Show other chats' questions in Orca",
+        "description": "On: a question pops up unless its chat is on screen. With more than one Orca window open, none pop up while you use Orca. Off: no questions pop up while you use Orca.",
+        "type": "boolean",
+        "default": true
+      },
+      {
         "key": "skipApps",
-        "title": "No popup while using these apps",
-        "description": "One per line, such as Orca. Questions that arrive while one of them is in front stay in Orca.",
+        "title": "No popup while in these apps",
+        "description": "One per line, such as Code. Questions that arrive while one of them is in front stay in Orca. For Orca itself, use the setting above.",
         "type": "string",
         "multiline": true,
-        "default": "orca.exe"
+        "default": ""
       },
       {
         "key": "skipFolders",

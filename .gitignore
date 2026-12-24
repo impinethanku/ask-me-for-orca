@@ -5,6 +5,7 @@ __pycache__/
 *.log
 /popup/ask-popup.local.json
 /popup/ask-popup.lastcall
+/popup/ask_popup.orca_other_chats_off
 /popup/ask-popup.registered
 /popup/live/
 /popup/history/

@@ -26,6 +26,7 @@ import lifecycle
 import live
 import manage_hooks
 import opencode
+import orca_tab
 from popup_session import PopupSession
 
 
@@ -41,14 +42,15 @@ def claude_settings():
 
 def to_plugin(config):
     return {"language": config["LANGUAGE"], "paused": ask_settings.OFF.exists(),
-            "skipApps": "\n".join(config["SKIP_FRONT"]), "skipFolders": "\n".join(config["SKIP_CWD"]),
+            "skipApps": "\n".join(config["SKIP_FRONT"]), "orcaOtherChats": config["ORCA_OTHER_CHATS"],
+            "skipFolders": "\n".join(config["SKIP_CWD"]),
             "skipWordsOn": config["SKIP_WORDS_ON"], "skipWords": "\n".join(config["SKIP_WORDS"]),
             "focusApp": config["FOCUS_APP"], "awaySkipSeconds": config["IDLE_SKIP"],
             "awayCloseSeconds": config["AWAY_SEC"], "popupSeconds": config["WAIT_SEC"],
             "imageFolder": config["ATTACH_DIR"]}
 
 
-FIELDS = {"SKIP_FRONT": "skipApps", "SKIP_CWD": "skipFolders", "SKIP_WORDS": "skipWords", "FOCUS_APP": "focusApp",
+FIELDS = {"SKIP_FRONT": "skipApps", "ORCA_OTHER_CHATS": "orcaOtherChats", "SKIP_CWD": "skipFolders", "SKIP_WORDS": "skipWords", "FOCUS_APP": "focusApp",
           "IDLE_SKIP": "awaySkipSeconds", "AWAY_SEC": "awayCloseSeconds", "WAIT_SEC": "popupSeconds",
           "ATTACH_DIR": "imageFolder"}
 
@@ -77,6 +79,8 @@ def init(_):
                 config = ask_config.validate(values, ask_config.default_values())
             except (OSError, ValueError):
                 continue
+            if source.with_name(ask_config.OTHER_CHATS_OFF).exists():
+                config["ORCA_OTHER_CHATS"] = False
             # Which Orca profile they are for (None: the default one): the folder is shared, and the worker of another
             # profile leaves them alone. Versions before this wrote no "profile", so its being there tells them apart.
             handed = {"values": to_plugin(config), "from": str(source.parent),
@@ -84,7 +88,7 @@ def init(_):
             # Once the local file is there, no later init takes these again: so they are on disk first, for the
             # worker to give Orca even if it ends before it reads this answer. Not written, nothing is saved.
             write_pending(handed)
-            ask_config.save_values(values)
+            ask_config.save_values(values | {"ORCA_OTHER_CHATS": config["ORCA_OTHER_CHATS"]})
             return handed
     return {"values": None}
 
@@ -173,7 +177,11 @@ def form(_):
 
 
 def chat(given):
-    return {"error": ask_popup.open_chat(given.get("chat") or "", given.get("cwd") or "", given.get("terminal") or "")}
+    sid, terminal = given.get("chat") or "", given.get("terminal") or ""
+    why = ask_popup.open_chat(sid, given.get("cwd") or "", terminal)
+    # A bot group room can't be opened yet: what open_chat says then is where to answer, not a failure.
+    room = not terminal and sid.removeprefix("orca_session_id:").startswith(orca_tab.GROUP_CHAT)
+    return {"error": "", "notice": why} if room else {"error": why}
 
 
 def draft(given):
