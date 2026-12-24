@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0
+
+- While you're in Orca, questions from other chats now pop up too, also while a terminal, file or browser tab is open. A question whose chat is on screen stays in Orca.
+- A new setting, **Show other chats' questions in Orca**, is on from the start. Turn it off to get no popups while you use Orca.
+- Orca is no longer in the list of apps with no popup, because the new setting covers it. The rest of your list stays as it was.
+- A popup closes by itself when you open the chat that asked, unless you've started an answer.
+- For an agent in a terminal, **Answer in the app** and the recent list go to that terminal. If it is closed, Ask Me says so.
+- Questions from a bot group room are answered from the popup's options only. A written answer goes in the room.
+- Picking a question from a list left over from before a plugin restart finds it again.
+- An answer sent just as the popup closes is no longer lost in most cases.
+- In the settings, language comes first, and a few labels are shorter.
+
+Good to know:
+
+- With more than one Orca window open, no questions pop up while you use Orca.
+- For a chat in a project workspace, the button opens the workspace but may not switch to the chat's tab. Orca has no command for that yet.
+- On Linux under Wayland, Ask Me may not see that Orca is in front, so popups can open while you use it.
+
 ## 1.0.6
 
 - On macOS, a popup no longer flashes as an empty window at the top left before it moves to its place.
