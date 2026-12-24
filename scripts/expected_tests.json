@@ -167,6 +167,7 @@
  "test_back_to_chat.RecordTests.test_several_orca_windows_are_not_known",
  "test_back_to_chat.RecordTests.test_the_open_chat_is_the_one_that_asked",
  "test_back_to_chat.RecordTests.test_the_profile_written_last_is_the_one_in_use",
+ "test_back_to_chat.RecordTests.test_the_workspace_shown_goes_by_both_of_its_names",
  "test_back_to_chat.RoomRecordTests.test_a_chat_a_terminal_or_neither",
  "test_back_to_chat.RoomRecordTests.test_a_group_of_another_shape_leaves_the_other_rooms_known",
  "test_back_to_chat.RoomRecordTests.test_a_locked_file_is_not_known_at_once",

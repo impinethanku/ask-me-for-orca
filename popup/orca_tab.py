@@ -3,8 +3,10 @@ of its tabs.
 
 Orca writes what each profile shows into <Orca data folder>/profiles/<profile>/profile-state.db (SQLite), table
 profile_state_document_parts, rows with domain 'workspaceSession' whose part_key is a JSON array:
-  ["activeWorktreeId"], ["activeWorkspaceKey"]   the workspace shown now, such as "folder:<uuid>" (a bot's home)
-  ["activeGroupIdByWorktree", <workspace>]       the tab group in use there
+  ["activeWorktreeId"]                           the workspace shown now: "<repository id>::<path>" (a repository's
+                                                 worktree) or "folder:<uuid>" (a folder, such as a bot's home)
+  ["activeWorkspaceKey"]                         the same one: "worktree:<repository id>::<path>" or "folder:<uuid>"
+  ["activeGroupIdByWorktree", <workspace>]       the tab group in use there; <workspace> is as in activeWorktreeId
   ["tabGroups", <workspace>]                     the groups, each with id and activeTabId
   ["unifiedTabs", <workspace>]                   the tabs, each with id, entityId (the chat) and contentType
   ["tabGroupLayouts", <workspace>]               how the groups are laid out: {type: "split", first, second} nodes
@@ -123,6 +125,15 @@ def parsed(value):
     return json.loads(value)
 
 
+def workspace_of(key):
+    """The workspace an activeWorkspaceKey names, as activeWorktreeId and the other keys write it: a worktree's without
+    "worktree:", a folder's as it is. None for any other text."""
+    kind, _, name = key.partition(":")
+    if not name:
+        return None
+    return name if kind == "worktree" else key if kind == "folder" else None
+
+
 UNREADABLE = object()
 
 
@@ -157,15 +168,12 @@ def session(db):
                                          "WHERE domain = 'workspaceSession' AND part_key = ?", (key,)).fetchone()
                 return parsed(row[0]) if row and row[0] is not None else None
 
-            shown = [part("activeWorktreeId"), part("activeWorkspaceKey")]
-            if any(value is not None and not isinstance(value, str) for value in shown):
+            worktree, shown_key = part("activeWorktreeId"), part("activeWorkspaceKey")
+            if any(value is not None and not isinstance(value, str) for value in (worktree, shown_key)):
                 return None  # Another shape than text (an object or a list) is not known; one not written takes the other.
-            shown = set(shown) - {None}
-            if len(shown) != 1:
-                return None  # None written, or the two disagree.
-            workspace = shown.pop()
-            if not workspace:
-                return None
+            workspace = worktree if shown_key is None else workspace_of(shown_key)
+            if not workspace or worktree not in (None, workspace):
+                return None  # None written, a key of another shape, or the two disagree.
             group_id = part("activeGroupIdByWorktree", workspace)
             groups, tabs = part("tabGroups", workspace), part("unifiedTabs", workspace)
             try:

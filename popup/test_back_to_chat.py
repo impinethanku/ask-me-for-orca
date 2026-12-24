@@ -82,6 +82,11 @@ def key(*parts):
     return json.dumps(list(parts), separators=(",", ":"))
 
 
+def workspace_key(workspace):
+    """What Orca writes as activeWorkspaceKey: a repository's worktree gets "worktree:" before its id, a folder nothing."""
+    return workspace if workspace.startswith("folder:") else "worktree:" + workspace
+
+
 def tab(chat):
     return {"id": orca_tab.TAB + chat, "entityId": chat, "contentType": "agent-session"}
 
@@ -109,7 +114,7 @@ def make_record(folder, open_chat="chat-a", workspace=BOT, profile="default", pa
     other = REPO if workspace == BOT else BOT
     rows = {
         key("activeWorktreeId"): workspace,
-        key("activeWorkspaceKey"): workspace,
+        key("activeWorkspaceKey"): workspace_key(workspace),
         key("activeGroupIdByWorktree", workspace): "group-1",
         key("tabGroups", workspace): [{"id": "group-1", "activeTabId": orca_tab.TAB + open_chat},
                                       {"id": "group-2", "activeTabId": orca_tab.TAB + "chat-in-group-2"}],
@@ -201,6 +206,26 @@ class RecordTests(unittest.TestCase):
         self.assertIs(self.on_screen("chat-a"), True)
         self.assertIs(self.on_screen("chat-elsewhere"), False)
 
+    def test_the_workspace_shown_goes_by_both_of_its_names(self):
+        id_, key_ = key("activeWorktreeId"), key("activeWorkspaceKey")
+        cases = {  # The workspace shown, what each changes, and whether its open chat is on screen then.
+            "worktree, both": (REPO, {}, True),
+            "worktree, only its key": (REPO, {id_: None}, True),
+            "worktree, only its id": (REPO, {key_: None}, True),
+            "folder, only its key": (BOT, {id_: None}, True),
+            "folder, only its id": (BOT, {key_: None}, True),
+            "another worktree of the repository": (REPO, {key_: workspace_key(REPO + "-2")}, None),
+            "a key with no kind": (REPO, {key_: REPO}, None),
+            "a key of another kind": (REPO, {id_: None, key_: "person:" + REPO}, None),
+            "a key with no id": (REPO, {key_: "worktree:"}, None),
+            "only a key with no id": (REPO, {id_: None, key_: "worktree:"}, None),
+        }
+        for name, (workspace, parts, expected) in cases.items():
+            with self.subTest(name):
+                make_record(self.folder, "chat-a", workspace=workspace, parts=parts)
+                self.assertIs(self.on_screen("chat-a"), expected)
+                self.assertIs(self.on_screen("chat-b"), expected and False)
+
     def test_no_chat_never_matches(self):
         make_record(self.folder, "bot-group-member-1")
         for chat in ("", None, "orca_session_id:"):
@@ -214,7 +239,7 @@ class RecordTests(unittest.TestCase):
         db = make_record(self.folder, "chat-a")
         beside = tab("chat-in-group-2")  # The other group's tab stays readable: only what each case names is not.
         cases = {  # What each changes, and whether the chat is on screen then: None is not known, False surely not.
-            "workspaces disagree": ({key("activeWorkspaceKey"): REPO}, None),
+            "workspaces disagree": ({key("activeWorkspaceKey"): workspace_key(REPO)}, None),
             "no workspace": ({key("activeWorktreeId"): None, key("activeWorkspaceKey"): None}, None),
             "no group": ({key("activeGroupIdByWorktree", BOT): None}, None),
             "groups not a list": ({key("tabGroups", BOT): {"group-1": orca_tab.TAB + "chat-a"}}, None),
