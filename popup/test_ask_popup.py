@@ -789,6 +789,22 @@ class OpenChatTests(unittest.TestCase):
                 patch.object(ask_popup.subprocess, "run", run):
             self.assertEqual(plugin_bridge.chat({"chat": "s1", "cwd": "C:\\work"}), {"error": "No agent s1"})
 
+    def test_a_closed_terminal_reaches_the_panel_in_plain_words(self):
+        for language, closed in (("en", "The terminal that asked is closed, so it can't be opened."),
+                                 ("ko", "질문한 터미널이 닫혀 있어 열 수 없습니다.")):
+            for item, code, why in (({"terminal": "t"}, "terminal_exited", closed),
+                                    ({"terminal": "t"}, "terminal_handle_stale", closed),
+                                    ({"terminal": "t"}, "runtime_unavailable", "from the CLI"),  # Not closed.
+                                    ({"chat": "s1"}, "terminal_exited", "from the CLI")):  # Not from "terminal switch".
+                def run(command, **_):
+                    reply = {"ok": False, "error": {"code": code, "message": "from the CLI"}}
+                    return subprocess.CompletedProcess(command, 1, json.dumps(reply).encode(), b"")
+                with self.subTest(language=language, item=item, code=code), \
+                        patch.multiple(ask_popup, create=True, mode="plugin", log=lambda _: None), \
+                        patch.object(ask_popup.subprocess, "run", run), \
+                        patch.object(ask_config, "load", lambda: (ask_config.default_values() | {"LANGUAGE": language}, None)):
+                    self.assertEqual(plugin_bridge.chat(item), {"error": why})
+
 
 
 class SavedAnswerTests(unittest.TestCase):

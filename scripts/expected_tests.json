@@ -47,6 +47,7 @@
  "test_ask_popup.NoXWaylandNoticeTests.test_screen_state_is_written_for_the_panel",
  "test_ask_popup.NoXWaylandNoticeTests.test_stopped_responding_in_korean_and_no_screen_wins",
  "test_ask_popup.NoXWaylandNoticeTests.test_told_again_when_xwayland_goes_away_after_popups_showed",
+ "test_ask_popup.OpenChatTests.test_a_closed_terminal_reaches_the_panel_in_plain_words",
  "test_ask_popup.OpenChatTests.test_a_group_room_member_chat_is_left_to_the_room",
  "test_ask_popup.OpenChatTests.test_a_real_failure_reaches_the_panel_as_an_error",
  "test_ask_popup.OpenChatTests.test_bot_chat",

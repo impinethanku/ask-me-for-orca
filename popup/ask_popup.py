@@ -504,6 +504,9 @@ def asker(chat):
         return frozenset()
 
 
+TERMINAL_CLOSED = ("terminal_exited", "terminal_handle_stale")  # The CLI's error codes for a terminal that is gone.
+
+
 def open_chat(sid, cwd, terminal=""):
     """Show the chat a question came from in Orca. Returns "" or why it could not be opened."""
     exe = orca_exe()
@@ -516,7 +519,11 @@ def open_chat(sid, cwd, terminal=""):
         except ValueError:
             j = {}
         if r.returncode or not j.get("ok", True):
-            raise OSError((j.get("error") or {}).get("message") or f"orca {args[0]} exit {r.returncode}")
+            error = j.get("error") or {}
+            if args[:2] == ("terminal", "switch") and error.get("code") in TERMINAL_CLOSED:
+                log(f"{mode} terminal switch: {error['code']}")
+                raise OSError(ask_config.LABELS[ask_config.load()[0]["LANGUAGE"]]["terminal_closed"])
+            raise OSError(error.get("message") or f"orca {args[0]} exit {r.returncode}")
         return j.get("result") or {}
 
     try:
