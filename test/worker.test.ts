@@ -106,7 +106,7 @@ ask_popup.run_ui = lambda *a, **k: None
 sys.exit(ask_popup.main())`
 const hook = (mode: string, input: object, front = 'code.exe') =>
   new Promise<number | null>((done) => {
-    const p = spawn('python', ['-c', HOOK, mode, front], { cwd: app, windowsHide: true, timeout: 20000, env: { ...process.env, ORCA_AGENT_SESSION_ID: '' } })
+    const p = spawn('python', ['-c', HOOK, mode, front], { cwd: app, windowsHide: true, timeout: 20000, env: { ...process.env, ORCA_AGENT_SESSION_ID: '', ORCA_TERMINAL_HANDLE: '' } })
     p.on('error', () => done(null))
     p.on('close', done)
     p.stdin.end(JSON.stringify({ session_id: 'sess-1', cwd: 'C:/work/demo', ...input }))
