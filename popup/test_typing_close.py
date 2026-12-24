@@ -136,6 +136,7 @@ class TypingCloseTests(unittest.TestCase):
                         result = ask_popup.run_ui({"mode": "text", "text": "Q?", "wait_sec": 10,
                                                    "attach_dir": str(self.root), "_plan": steps},
                                                   session, live_id=sid)
+                        returned_at = time.monotonic()
                         t.join(timeout=2)
                 self.assertEqual(bool(result and result.get("answer") == "late"), keep, name)
                 self.assertFalse(live.path(sid, "typing").exists(), name)
@@ -144,6 +145,8 @@ class TypingCloseTests(unittest.TestCase):
                     # depends on how busy the PC is.
                     self.assertEqual(len(killed_at), 1, name)
                     self.assertLess(killed_at[0] - cancelled_at[0], 1.0)
+                    # The hook must not hang after that either. The window would close by itself after 4 seconds.
+                    self.assertLess(returned_at - cancelled_at[0], 2.5)
 
     def test_dead_popup_marker_does_not_protect_new_popup(self):
         sid = "stale"

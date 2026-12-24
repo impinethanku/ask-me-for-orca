@@ -244,9 +244,7 @@ class PopupPlaceTests(unittest.TestCase):
                     time.sleep(0.02)
                 end_tree(proc)
                 _, err = proc.communicate(timeout=5)
-                log = Path(tmp, "claude_ask_popup.log")
-                log = log.read_text(encoding="utf-8", errors="replace") if log.exists() else "no popup log"
-                self.assertEqual(proc.returncode, 0, err.decode(errors="replace") + log)
+                self.assertEqual(proc.returncode, 0, err.decode(errors="replace"))
                 self.assertTrue(out.exists(), f"Popup did not complete: {seen}")
                 self.assertTrue(any(s[0] for s in seen), seen)
                 opened = next((i for i, s in enumerate(seen) if not s[0]), None)
@@ -254,6 +252,10 @@ class PopupPlaceTests(unittest.TestCase):
                 self.assertFalse(any(s[0] for s in seen[opened:]), seen)
                 self.assertIn((False, 650, 1000, 350), seen, seen)
                 self.assertFalse(own.exists(), "The closed popup kept its reservation")
+            except (AssertionError, subprocess.TimeoutExpired) as failed:  # The log goes away with the folder.
+                log = Path(tmp, "claude_ask_popup.log")
+                log = log.read_text(encoding="utf-8", errors="replace") if log.exists() else "none"
+                raise AssertionError(f"{failed}\nPopup log:\n{log}") from failed
             finally:
                 end_tree(proc)
                 proc.communicate()
