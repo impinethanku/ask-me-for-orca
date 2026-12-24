@@ -81,7 +81,7 @@
       {
         "key": "orcaOtherChats",
         "title": "Show other chats' questions in Orca",
-        "description": "On: a question pops up unless its chat is on screen. Off: no questions pop up while you use Orca.",
+        "description": "On: a question pops up unless its chat is on screen. With more than one Orca window open, none pop up while you use Orca. Off: no questions pop up while you use Orca.",
         "type": "boolean",
         "default": true
       },
