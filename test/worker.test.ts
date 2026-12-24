@@ -2623,3 +2623,29 @@ test('a panel that could not be opened fails the command with the reason', { ...
 
 // Deactivating starts the short-lived removal watcher; it ends as soon as this folder is gone.
 after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
+
+test('a popup picked in a list from before the worker started is found in the history file', { timeout: 60000 }, async () => {
+  await withLocalSettings()
+  const worker = await mountWorker(main, { host: mockHost({ capabilities: ['settings:own', 'agent:read'] }) })
+  const history = join(app, 'history')
+  const ids = ['1700000000000000001', '1700000000000000002']
+  try {
+    await worker.request('state')
+    // Written after the list was read, so only the files have them. A group room is answered without running Orca's CLI.
+    const entry = { who: 'A', text: 'B?', created: Date.now() / 1000, cwd: '', terminal: '', draft: '' }
+    await writeFile(join(history, `${ids[0]}.json`), JSON.stringify({ ...entry, chat: 'bot-group-member-1' }))
+    const room: any = await worker.request('chat', { id: ids[0] })
+    assert.equal(room.error, '')
+    assert.ok(room.notice)
+    await writeFile(join(history, `${ids[1]}.json`), JSON.stringify({ ...entry, chat: '' }))
+    assert.match(((await worker.request('chat', { id: ids[1] })) as any).error, /Orca (chat|대화|채팅)/)
+    for (const action of ['chat', 'draft']) {
+      const gone: any = await worker.request(action, { id: '1700000000000000003' })
+      assert.match(gone.error, /out of date|오래돼/)
+    }
+    assert.match(((await worker.request('chat', { id: '../ask-popup.local' })) as any).error, /out of date|오래돼/)
+  } finally {
+    for (const id of ids) await rm(join(history, `${id}.json`), { force: true })
+    await worker.deactivate()
+  }
+})

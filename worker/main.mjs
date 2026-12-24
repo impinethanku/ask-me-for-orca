@@ -70,13 +70,15 @@ const TEXT = {
     webview: 'The WebView2 files could not be copied, so popups may use the plain Windows window. Restart the plugin after closing open popups.',
     download: 'The WebView2 files could not be downloaded from Microsoft, so popups use the plain Windows window. Check the connection, then restart the plugin.',
     xwayland: "Popups can't open here. On Linux Ask Me needs X11, and this Wayland session has no XWayland. Install XWayland (the xwayland package) and sign in again, or turn off this plugin.",
-    display: "Popups can't open here: no screen reached the agents (neither DISPLAY nor WAYLAND_DISPLAY is set). Answer in the chat, or turn off this plugin."
+    display: "Popups can't open here: no screen reached the agents (neither DISPLAY nor WAYLAND_DISPLAY is set). Answer in the chat, or turn off this plugin.",
+    stale: 'The list was out of date and has been refreshed. This question is no longer in the history.'
   },
   ko: {
     webview: 'WebView2 파일을 복사하지 못해 팝업이 기본 Windows 창으로 뜰 수 있습니다. 열린 팝업을 닫고 플러그인을 다시 시작해 주세요.',
     download: 'Microsoft에서 WebView2 파일을 받지 못해 팝업이 기본 Windows 창으로 뜹니다. 인터넷 연결을 확인한 뒤 플러그인을 다시 시작해 주세요.',
     xwayland: '여기서는 팝업을 띄울 수 없습니다. 리눅스에서 Ask Me는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 이 플러그인을 끄세요.',
-    display: '여기서는 팝업을 띄울 수 없습니다. 에이전트에 화면 정보가 전달되지 않았습니다(DISPLAY도 WAYLAND_DISPLAY도 없음). 채팅에서 답하거나 이 플러그인을 끄세요.'
+    display: '여기서는 팝업을 띄울 수 없습니다. 에이전트에 화면 정보가 전달되지 않았습니다(DISPLAY도 WAYLAND_DISPLAY도 없음). 채팅에서 답하거나 이 플러그인을 끄세요.',
+    stale: '목록이 오래돼 새로 고쳤습니다. 이 질문은 이제 기록에 없습니다.'
   }
 }
 
@@ -874,8 +876,18 @@ export default async function activate(orca) {
   })
   for (const action of ['chat', 'draft']) {
     orca.panels.handle(action, async ({ id }) => {
-      const item = state.history.find((one) => one.id === id)
-      return bridge(action, item ? JSON.parse(await readFile(join(HISTORY, `${id}.json`), 'utf8')) : {})
+      await afterStart()
+      // The file, not state.history: a panel can still show a list from before this worker started.
+      let item
+      if (/^[\w-]+$/.test(id)) {
+        item = await readFile(join(HISTORY, `${id}.json`), 'utf8').then(JSON.parse, (error) => {
+          if (error.code !== 'ENOENT') throw error
+        })
+      }
+      if (item) return bridge(action, item)
+      shown = '' // Sent again even when nothing changed here: the panel's list is the old one.
+      await refresh()
+      return { error: TEXT[state.language].stale }
     })
   }
   orca.panels.handle('form', async () => (await afterStart(), bridge('form')))
