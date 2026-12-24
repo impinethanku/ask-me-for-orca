@@ -989,7 +989,7 @@ def show(spec, session, away=True):
     board_put(spec, not spec.get("view"))
     past = live.remember(spec, spec["who"], chat or "", data["cwd"], terminal)
     live.put(sid, spec, spec["who"])
-    got = None
+    got, why = None, ""
     try:
         # With Orca in front it appears only when Orca's record says the user is elsewhere in Orca (other_chat_open).
         shown = ({**spec, "elsewhere": in_orca} if places is not None else
@@ -1000,13 +1000,24 @@ def show(spec, session, away=True):
             if saved:
                 got["draft"] = saved
         if got and got.get("skip") and spec["focus_app"].casefold() == "orca" and not session.cancelled():
-            open_chat(chat or "", data["cwd"], terminal)  # The window itself already brought Orca to the front.
-        return got
+            why = open_chat(chat or "", data["cwd"], terminal)  # The window itself already brought Orca to the front.
     finally:
         board_clear()
         live.remove(sid)
         if past and got and got.get("draft"):
             live.keep_draft(past, got["draft"])
+    if why == ask_config.LABELS[config["LANGUAGE"]]["terminal_closed"]:
+        tell(spec["who"], spec["color"], why)
+    return got
+
+
+def tell(who, color, why):
+    """Says why "Answer in the app" opened nothing, in a popup of its own with one button that only closes it."""
+    labels = ask_config.LABELS[config["LANGUAGE"]]
+    run_ui(popup_spec(config, {"mode": "text", "view": True, "text": why, "focus_app": "",
+                               "title": f"{who} · {labels['not_opened']}",
+                               "labels": labels | {"skip": labels["close"], "question": labels["not_opened"]}},
+                      who, color, away=False))
 
 
 def settings_spec(values, language, claude_settings, notice=None, errors=None):

@@ -1197,6 +1197,32 @@ class PopupTests(unittest.TestCase):
                 plugin_bridge.chat(entry)
                 self.assertEqual(self.opened[1], self.opened[0])
 
+    def test_answer_in_the_app_says_when_the_terminal_is_closed(self):
+        self.front, self.config["FOCUS_APP"], self.config["LANGUAGE"] = self.elsewhere, "Orca", "ko"
+        closed = ask_config.LABELS["ko"]["terminal_closed"]
+        for why, told in ((closed, True), ("", False), ("orca terminal exit 1", False)):
+            with self.subTest(why=why):
+                shown = []
+
+                def window(spec, *args, **kwargs):
+                    # What is shown, and whether the question's own popup was still listed as open then.
+                    shown.append((spec, list(ask_config.LIVE.glob("*.json"))))
+                    return {"skip": True, "draft": "half typed"}
+                with patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": "", "ORCA_TERMINAL_HANDLE": "term_1"}), \
+                        patch.object(ask_popup, "open_chat", lambda *args: why), \
+                        patch.object(ask_popup, "run_ui", window):
+                    self.assertEqual(self.hook("pre", self.PRE)[0], 0)
+                self.assertEqual(len(shown), 2 if told else 1)
+                entry = json.loads(max(ask_config.HISTORY.glob("*.json")).read_text(encoding="utf-8"))
+                self.assertEqual(entry["draft"], "half typed")
+                if told:
+                    spec, still_open = shown[1]
+                    self.assertEqual((spec["mode"], spec["view"], spec["text"], spec["focus_app"]),
+                                     ("text", True, closed, ""))
+                    self.assertEqual(spec["labels"]["skip"], ask_config.LABELS["ko"]["close"])
+                    self.assertIn(ask_config.LABELS["ko"]["not_opened"], spec["title"])
+                    self.assertEqual(still_open, [])
+
     def test_mac_and_linux_front_names(self):
         for front in ("orca", "Orca.exe".lower()):
             with self.subTest(front=front):
