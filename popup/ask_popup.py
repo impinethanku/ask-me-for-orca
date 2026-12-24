@@ -1001,7 +1001,7 @@ def show(spec, session, away=True):
             saved = save_late_answer(spec, got)
             if saved:
                 got["draft"] = saved
-        if got and got.get("skip") and spec["focus_app"].casefold() == "orca" and not session.cancelled():
+        if got and got.get("skip") and spec["focus_app"].casefold() in ask_config.ORCA_APPS and not session.cancelled():
             why = open_chat(chat or "", data["cwd"], terminal)  # The window itself already brought Orca to the front.
     finally:
         board_clear()

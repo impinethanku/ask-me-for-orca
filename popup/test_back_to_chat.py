@@ -1202,6 +1202,13 @@ class PopupTests(unittest.TestCase):
                 plugin_bridge.chat(entry)
                 self.assertEqual(self.opened[1], self.opened[0])
 
+    def test_answer_in_the_app_opens_the_chat_with_orcas_linux_name_picked(self):
+        # The app picker lists running programs, and Orca's on Linux is orca-ide.
+        self.front, self.config["FOCUS_APP"] = self.elsewhere, "orca-ide"
+        with patch.object(ask_popup, "run_ui", lambda *args, **kwargs: {"skip": True}):
+            self.assertEqual(self.hook("pre", self.PRE)[0], 0)
+        self.assertEqual(len(self.opened), 1)
+
     def test_answer_in_the_app_says_when_the_terminal_is_closed(self):
         self.front, self.config["FOCUS_APP"], self.config["LANGUAGE"] = self.elsewhere, "Orca", "ko"
         closed = ask_config.LABELS["ko"]["terminal_closed"]
