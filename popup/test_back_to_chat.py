@@ -1370,6 +1370,17 @@ class RoomRecordTests(unittest.TestCase):
                 self.assertEqual(orca_tab.asker(MEMBER, folder=self.folder), {("chat", MEMBER), orca_tab.NOT_KNOWN})
         self.assertIsNone(orca_tab.room_of(MEMBER, "bad\0folder"))
 
+    def test_a_group_of_another_shape_leaves_the_other_rooms_known(self):
+        broken = {**ROOMS[1], "id": "room-broken"}
+        for name, raw in (("members null", json.dumps({**broken, "members": None})), ("not JSON", "{oops"),
+                          ("a list", "[]"), ("threads not a list", json.dumps({**broken, "threads": 7})),
+                          ("a broken thread after the chat", json.dumps(
+                              {**broken, "members": [{"sessionId": MEMBER}], "threads": [{"id": "t"}]}))):
+            with self.subTest(name):
+                make_rooms(self.folder, raw=[raw, *map(json.dumps, ROOMS)])
+                self.assertEqual(orca_tab.room_of(MEMBER, self.folder), ROOM)
+                self.assertEqual(orca_tab.room_of(THREAD_MEMBER, self.folder), THREAD)
+
     def test_orca_writing_does_not_stop_the_read(self):
         db = make_rooms(self.folder, wal=True)
         orca = sqlite3.connect(db, timeout=0, isolation_level=None)  # Orca keeps its file open in WAL mode.

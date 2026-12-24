@@ -249,8 +249,9 @@ def usable(chat):
 
 def room_of(chat, folder=None):
     """The id of the group room, or of the room's thread, whose member chat this is, from orchestration.db; None when
-    that can't be known: no file, no table (an older Orca), locked, a record of another shape, the chat in no room or
-    in more than one. One short read-only read; never raises."""
+    that can't be known: no file, no table (an older Orca), locked, the chat in no room or in more than one. A group
+    whose record can't be read or has another shape is left out: the others still count. One short read-only read;
+    never raises."""
     try:
         import sqlite3
         db = Path(folder or data_folder(), "orchestration.db")
@@ -263,19 +264,26 @@ def room_of(chat, folder=None):
             connection.close()
         found = []
         for (record,) in rows:
-            group = parsed(record)
-            threads = group.get("threads", [])
-            if not isinstance(group.get("id"), str) or not isinstance(threads, list):
-                return None
-            for place, members in ((group["id"], group.get("members")),
-                                   *((thread.get("id"), thread.get("members")) for thread in threads)):
-                if not isinstance(place, str) or not place or not isinstance(members, list):
-                    return None
-                ids = [member.get("sessionId") for member in members]
-                found += [place] * ids.count(chat)
+            try:
+                found += places_in_group(chat, parsed(record))
+            except Exception:  # Another shape (a list, no members, a member not an object): only this group is left out.
+                continue
         return found[0] if len(found) == 1 else None
-    except Exception:  # Any problem with the file, or a record of another shape (a list, a member not an object).
+    except Exception:  # Any problem with the file.
         return None
+
+
+def places_in_group(chat, group):
+    """The id of the group's room and of its threads, once for each time the chat is a member there. Raises on a group
+    of another shape."""
+    found, threads = [], group.get("threads", [])
+    if not isinstance(threads, list):
+        raise ValueError("threads of another shape")
+    for place in (group, *threads):
+        if not isinstance(place["id"], str) or not place["id"] or not isinstance(place["members"], list):
+            raise ValueError("a group of another shape")
+        found += [place["id"]] * [member.get("sessionId") for member in place["members"]].count(chat)
+    return found
 
 
 def asker(chat="", tab="", folder=None):
