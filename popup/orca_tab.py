@@ -15,6 +15,8 @@ contentType "terminal" and the tab id (ORCA_TAB_ID in the terminal) as id. The f
 the workspace "global-floating-terminal", which is shown over any screen: whether it is open is not in the record.
 Only one activeWorktreeId is kept for every Orca window: with more than one window (window-list.json beside the record,
 {"version": 1, "windows": [{"windowKey": "main", "kind": "main", ...}]}) what the others show is not known.
+The workspace's tabs are on screen only in Orca's "terminal" view: active-view.json beside the record says which view is
+open ({"activeView": "terminal"}, or "settings", "tasks" and others), and the record itself still names the last tab.
 The older table profile_state_documents keeps a stale copy and is never read.
 
 Which room a member chat ("bot-group-member-<uuid>") is in comes from <Orca data folder>/orchestration.db, table
@@ -83,6 +85,36 @@ def state_db(folder=None):
         db = path[:-len("-wal")] if path.endswith("-wal") else path
         written[db] = max(written.get(db, when), when)
     return Path(max((when, db) for db, when in written.items())[1]) if written else None
+
+
+VIEW = "active-view.json"  # Beside each profile's record: the view Orca shows (in_another_view).
+
+
+def view_stamp(folder=None):
+    """As stamp, for each profile's active-view.json: a change of view alone is not written to the record. Apart from
+    stamp, whose paths state_db takes for records."""
+    found = []
+    try:
+        for path in Path(folder or data_folder(), "profiles").glob("*/" + VIEW):
+            try:
+                info = path.stat()
+            except (OSError, ValueError):
+                continue
+            found.append((str(path), info.st_mtime_ns, info.st_size))
+    except (OSError, ValueError):
+        return None
+    return sorted(found)
+
+
+def in_another_view(db):
+    """Orca shows a view with none of the workspace's tabs on screen (its settings, the task list), from active-view.json
+    beside the record in use. No file, or one that can't be read or has another shape, counts as the workspace. Never
+    raises."""
+    try:
+        view = json.loads(Path(db).with_name(VIEW).read_text(encoding="utf-8"))["activeView"]
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return False
+    return isinstance(view, str) and view != "terminal"
 
 
 def parsed(value):
@@ -343,15 +375,16 @@ def on_screen(places, folder=None):
     places is what shows it (asker). True when any group shows one of them, False when surely none does, None when
     that can't be known. When the other groups can't be known (screen_chats gives None), the group in use showing one
     is still True; not knowing is never False. A chat or a terminal that is a tab of the floating panel is not known.
-    With more than one Orca window, not found is not known either (several_windows). One read of the record for all of
-    it."""
+    In a view that shows none of the workspace's tabs (in_another_view) none of them is on screen, as when every tab on
+    screen is a file. With more than one Orca window, not found is not known either (several_windows). One read of the
+    record for all of it."""
     places = as_places(places)
     shown = places - {NOT_KNOWN}
     db = state_db(folder) if shown else None
     found = session(db) if db else None
     if found is None or floating(found, shown):
         return None
-    on = screen_chats(found)
+    on = set() if in_another_view(db) else screen_chats(found)
     if on is not None:
         if on & shown:
             return True
@@ -403,7 +436,7 @@ class Watch:
             came, self.front = front and not self.front, front
             if not front:
                 return self.behind(now, front)
-        files = stamp(self.folder)
+        files = stamp(self.folder), view_stamp(self.folder)
         if came or files != self.read and now - self.read_at >= READ_GAP_SEC:
             seen = on_screen(self.places, self.folder)
             was_open = self.open

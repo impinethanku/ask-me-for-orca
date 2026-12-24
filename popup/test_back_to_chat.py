@@ -147,6 +147,13 @@ def make_record(folder, open_chat="chat-a", workspace=BOT, profile="default", pa
     return db
 
 
+def show_view(folder, text, profile="default"):
+    """The profile's active-view.json as Orca writes it, to a new file that takes its place; given a name, that view."""
+    path = Path(folder, "profiles", profile, orca_tab.VIEW)
+    path.with_suffix(".tmp").write_text(json.dumps({"activeView": text}) if text.isalpha() else text, encoding="utf-8")
+    os.replace(path.with_suffix(".tmp"), path)
+
+
 NOT_CHAT_TABS = [{"id": "terminal-1", "entityId": "pty-1", "contentType": "terminal"},
                  {"id": "editor-1", "entityId": "C:/work/repo/a.txt", "contentType": "editor"},
                  {"id": "browser-1", "entityId": "page-1", "contentType": "browser"},
@@ -344,6 +351,32 @@ class RecordTests(unittest.TestCase):
                 self.assertIs(orca_tab.on_screen(CHAT_A, self.folder), on_screen)
         listed.write_text(json.dumps({"version": 1, "windows": [main, other]}), encoding="utf-8")
         self.assertIs(orca_tab.on_screen(orca_tab.asker("chat-b"), self.folder), True)
+
+    def test_a_view_other_than_the_workspace_shows_none_of_its_tabs(self):
+        def seen(places):
+            return orca_tab.on_screen(places, self.folder)
+        term, room = frozenset({("terminal", TERM)}), frozenset({("chat", MEMBER), ("room", ROOM)})
+        screen_record(self.folder, orca_tab.TAB + "chat-a", TERM, "room-tab")
+        self.assertEqual([seen(places) for places in (CHAT_A, term, room)], [True] * 3)  # No file: the workspace.
+        for view in ("settings", "tasks"):
+            with self.subTest(view=view):
+                show_view(self.folder, view)
+                self.assertEqual([seen(places) for places in (CHAT_A, term, room)], [False] * 3)
+                self.assertIsNone(seen(room - {("room", ROOM)} | {orca_tab.NOT_KNOWN}))
+                self.assertIsNone(seen(frozenset({("terminal", FLOAT_TERM)})))  # The panel may be open over it.
+        for text in ("terminal", "{oops", "[]", "{}", '{"activeView": null}', '{"activeView": ["settings"]}', "[" * 100000):
+            with self.subTest(text=text[:80]):
+                show_view(self.folder, text)
+                self.assertIs(seen(CHAT_A), True)
+        show_view(self.folder, "settings")
+        db = make_record(self.folder, "chat-a", parts={key("tabGroupLayouts", BOT): "changed"})
+        self.assertIsNot(seen(CHAT_A), True)  # Not even through the group in use.
+        listed = db.with_name("window-list.json")
+        listed.write_text(json.dumps({"version": 1, "windows": [{"windowKey": "w2", "kind": "detached"}]}), encoding="utf-8")
+        self.assertIsNone(seen(CHAT_A))
+        listed.unlink()
+        db.write_bytes(b"not a database")
+        self.assertIsNone(seen(CHAT_A))
 
     def test_data_folder_is_the_workers(self):
         with patch.dict(os.environ, {"ORCA_USER_DATA_PATH": str(self.folder)}):
@@ -774,6 +807,19 @@ class ScreenTests(unittest.TestCase):
             with self.way(windows):
                 watch = self.watch("terminal-1", orca_tab.TAB + "chat-b")
                 self.assert_closes_on_seeing(watch, orca_tab.TAB + "chat-a", orca_tab.TAB + "chat-b")
+
+    def test_seeing_the_chat_from_orcas_settings_closes(self):
+        """Going between the settings and the chat's tab writes only active-view.json, never the record."""
+        for windows in (True, False):
+            with self.way(windows):
+                watch = self.watch(orca_tab.TAB + "chat-a")  # Already on screen when the popup appeared.
+                show_view(self.folder, "settings")
+                self.assertIsNone(self.run_for(watch, 3))
+                opened = self.step / 10
+                show_view(self.folder, "terminal")
+                closed = self.run_for(watch, 5)
+                self.assertIsNotNone(closed)
+                self.assertGreaterEqual(closed - opened, orca_tab.DWELL_SEC)
 
     def test_seeing_the_chat_from_another_chat_closes(self):
         for windows in (True, False):
