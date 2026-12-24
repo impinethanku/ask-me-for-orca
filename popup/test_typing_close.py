@@ -103,6 +103,13 @@ class TypingCloseTests(unittest.TestCase):
             with self.subTest(name=name):
                 sid = "t_" + name
                 cancelled_at = []
+                killed_at = []
+                end_window = subprocess.Popen.kill
+
+                def kill(process):
+                    killed_at.append(time.monotonic())
+                    end_window(process)
+
                 def close():
                     marker = live.path(sid, "typing")
                     if name.startswith("empty"):
@@ -121,7 +128,8 @@ class TypingCloseTests(unittest.TestCase):
 
                 steps = [{"do": action, "ms": ms} for action, ms in plan]
                 with patch.object(ask_popup, "UI", str(script)), patch.object(ask_popup, "UI_WV", str(script)), \
-                     patch.object(ask_popup, "ui_spec", side_effect=lambda spec: spec):
+                     patch.object(ask_popup, "ui_spec", side_effect=lambda spec: spec), \
+                     patch.object(subprocess.Popen, "kill", kill):
                     with PopupSession(sid) as session:
                         t = threading.Thread(target=close, daemon=True)
                         t.start()
@@ -132,7 +140,10 @@ class TypingCloseTests(unittest.TestCase):
                 self.assertEqual(bool(result and result.get("answer") == "late"), keep, name)
                 self.assertFalse(live.path(sid, "typing").exists(), name)
                 if name.startswith("empty"):
-                    self.assertLess(time.monotonic() - cancelled_at[0], 1.0)
+                    # Up to the moment the popup is ended: how long Windows then takes to remove the process
+                    # depends on how busy the PC is.
+                    self.assertEqual(len(killed_at), 1, name)
+                    self.assertLess(killed_at[0] - cancelled_at[0], 1.0)
 
     def test_dead_popup_marker_does_not_protect_new_popup(self):
         sid = "stale"

@@ -1,4 +1,5 @@
 """Placement and live-slot regression tests. No popup is shown."""
+import ctypes
 import json
 import os
 import shutil
@@ -19,6 +20,23 @@ def ps(script):
     return subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                            f". '{PLACE}'\n{script}"], capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=35)
+
+
+def read_place(path):
+    """Read a popup's place record while the popup runs. open() doesn't let others delete the file meanwhile,
+    so a popup that closed during the read couldn't remove its record."""
+    import msvcrt
+    from ctypes import wintypes
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    api.CreateFileW.restype = wintypes.HANDLE
+    # GENERIC_READ, share read + write + delete, OPEN_EXISTING
+    handle = api.CreateFileW(str(path), 0x80000000, 0x7, None, 3, 0, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    with open(msvcrt.open_osfhandle(handle, os.O_RDONLY), encoding="utf-8") as record:
+        return record.read()
 
 
 def end_webviews(folder, timeout=10):
@@ -43,8 +61,9 @@ def end_webviews(folder, timeout=10):
     left = alive()
     for pid in left:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=0x08000000)
-    time.sleep(1)
-    still = alive()
+    until = time.monotonic() + timeout  # On a busy PC a killed process can take seconds to go.
+    while (still := alive()) and time.monotonic() < until:
+        time.sleep(.5)
     if still:
         raise AssertionError(f"WebView2 processes still use the test profile: {still}")
 
@@ -209,13 +228,14 @@ class PopupPlaceTests(unittest.TestCase):
             proc = subprocess.Popen(["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass",
                                      "-WindowStyle", "Hidden", "-File", str(PLACE.with_name("ask_popup_wv.ps1")),
                                      str(sp), str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    env={**os.environ, "TEMP": tmp, "TMP": tmp},  # Its log goes here, for the message below.
                                     creationflags=0x08000000)
             seen = []
             try:
                 deadline = time.monotonic() + 28
                 while proc.poll() is None and time.monotonic() < deadline:
                     try:
-                        slot = json.loads(own.read_text(encoding="utf-8"))
+                        slot = json.loads(read_place(own))
                         state = (slot["Folded"], slot["Top"], slot["Bottom"], slot["Height"])
                         if not seen or state != seen[-1]:
                             seen.append(state)
@@ -224,7 +244,9 @@ class PopupPlaceTests(unittest.TestCase):
                     time.sleep(0.02)
                 end_tree(proc)
                 _, err = proc.communicate(timeout=5)
-                self.assertEqual(proc.returncode, 0, err.decode(errors="replace"))
+                log = Path(tmp, "claude_ask_popup.log")
+                log = log.read_text(encoding="utf-8", errors="replace") if log.exists() else "no popup log"
+                self.assertEqual(proc.returncode, 0, err.decode(errors="replace") + log)
                 self.assertTrue(out.exists(), f"Popup did not complete: {seen}")
                 self.assertTrue(any(s[0] for s in seen), seen)
                 opened = next((i for i, s in enumerate(seen) if not s[0]), None)
