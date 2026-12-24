@@ -43,15 +43,21 @@ def end_webviews(folder, timeout=10):
     """Close the WebView2 processes that use a profile under folder, before folder is deleted.
     WebView2 outlives powershell.exe, and if its profile is gone it shows an error window on screen."""
     probe = ("$f = $env:ASK_TEST_WV_FOLDER.TrimEnd('\\') + '\\'; "
-             "@(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
+             "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
              "Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($f, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | "
-             "ForEach-Object { $_.ProcessId }) -join ' '")
+             "ForEach-Object { '{0} started={1:HH:mm:ss} threads={2} parent={3}({4}) {5}' -f $_.ProcessId, $_.CreationDate, "
+             "$_.ThreadCount, $_.ParentProcessId, "
+             "(Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName, $_.CommandLine }")
     env = {**os.environ, "ASK_TEST_WV_FOLDER": str(Path(folder).resolve())}
+    history = []  # What was left and what taskkill said, for the message below.
 
     def alive():
         out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", probe], capture_output=True, text=True,
-                             env=env, timeout=30, creationflags=0x08000000).stdout
-        return [int(p) for p in out.split()]
+                             errors="replace", env=env, timeout=30, creationflags=0x08000000).stdout
+        return {int(line.split()[0]): line for line in out.splitlines() if line.strip()}
+
+    def note(what, lines):
+        history.append("\n  ".join([f"{time.strftime('%H:%M:%S')} {what}", *lines]))
 
     until = time.monotonic() + timeout
     while time.monotonic() < until:
@@ -59,13 +65,17 @@ def end_webviews(folder, timeout=10):
             return
         time.sleep(.5)
     left = alive()
+    note(f"left after {timeout} s:", left.values())
     for pid in left:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=0x08000000)
+        done = subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, text=True,
+                              errors="replace", creationflags=0x08000000)
+        note(f"taskkill {pid} exit={done.returncode}", (done.stdout + done.stderr).strip().splitlines())
     until = time.monotonic() + timeout  # On a busy PC a killed process can take seconds to go.
     while (still := alive()) and time.monotonic() < until:
         time.sleep(.5)
     if still:
-        raise AssertionError(f"WebView2 processes still use the test profile: {still}")
+        note("still there:", still.values())
+        raise AssertionError(f"WebView2 processes still use the test profile: {list(still)}\n" + "\n".join(history))
 
 
 def end_tree(proc):
@@ -232,35 +242,36 @@ class PopupPlaceTests(unittest.TestCase):
                                     creationflags=0x08000000)
             seen = []
             try:
-                deadline = time.monotonic() + 28
-                while proc.poll() is None and time.monotonic() < deadline:
-                    try:
-                        slot = json.loads(read_place(own))
-                        state = (slot["Folded"], slot["Top"], slot["Bottom"], slot["Height"])
-                        if not seen or state != seen[-1]:
-                            seen.append(state)
-                    except (OSError, ValueError, KeyError):
-                        pass
-                    time.sleep(0.02)
-                end_tree(proc)
-                _, err = proc.communicate(timeout=5)
-                self.assertEqual(proc.returncode, 0, err.decode(errors="replace"))
-                self.assertTrue(out.exists(), f"Popup did not complete: {seen}")
-                self.assertTrue(any(s[0] for s in seen), seen)
-                opened = next((i for i, s in enumerate(seen) if not s[0]), None)
-                self.assertIsNotNone(opened, seen)
-                self.assertFalse(any(s[0] for s in seen[opened:]), seen)
-                self.assertIn((False, 650, 1000, 350), seen, seen)
-                self.assertFalse(own.exists(), "The closed popup kept its reservation")
+                try:
+                    deadline = time.monotonic() + 28
+                    while proc.poll() is None and time.monotonic() < deadline:
+                        try:
+                            slot = json.loads(read_place(own))
+                            state = (slot["Folded"], slot["Top"], slot["Bottom"], slot["Height"])
+                            if not seen or state != seen[-1]:
+                                seen.append(state)
+                        except (OSError, ValueError, KeyError):
+                            pass
+                        time.sleep(0.02)
+                    end_tree(proc)
+                    _, err = proc.communicate(timeout=5)
+                    self.assertEqual(proc.returncode, 0, err.decode(errors="replace"))
+                    self.assertTrue(out.exists(), f"Popup did not complete: {seen}")
+                    self.assertTrue(any(s[0] for s in seen), seen)
+                    opened = next((i for i, s in enumerate(seen) if not s[0]), None)
+                    self.assertIsNotNone(opened, seen)
+                    self.assertFalse(any(s[0] for s in seen[opened:]), seen)
+                    self.assertIn((False, 650, 1000, 350), seen, seen)
+                    self.assertFalse(own.exists(), "The closed popup kept its reservation")
+                finally:
+                    end_tree(proc)
+                    proc.communicate()
+                    end_webviews(tmp)
+                    time.sleep(0.5)  # WebView2 children release the temporary profile after the host exits.
             except (AssertionError, subprocess.TimeoutExpired) as failed:  # The log goes away with the folder.
                 log = Path(tmp, "claude_ask_popup.log")
                 log = log.read_text(encoding="utf-8", errors="replace") if log.exists() else "none"
                 raise AssertionError(f"{failed}\nPopup log:\n{log}") from failed
-            finally:
-                end_tree(proc)
-                proc.communicate()
-                end_webviews(tmp)
-                time.sleep(0.5)  # WebView2 children release the temporary profile after the host exits.
 
     @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
     def test_fallback_test_window_records_its_offscreen_slot(self):
