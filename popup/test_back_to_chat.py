@@ -1317,6 +1317,24 @@ class PopupTests(unittest.TestCase):
         with patch.object(orca_tab.Watch, "back", back):
             self.assert_stays("pre", {**self.PRE, "session_id": sid}, come_back=True)
 
+    def test_an_answer_sent_while_the_front_window_is_asked_is_kept(self):
+        make_record(self.orca, "chat-a")
+        results = []
+
+        class Window(ShortWindow):
+            def __init__(window, command, *args, **kwargs):
+                super().__init__()
+                results.append(Path(command[-1]))
+
+        def back(watch, now=None):  # Sent, and the window not yet gone, before the typing marker was written.
+            results[-1].write_text(json.dumps({"answers": {"Keep the old file?": "Yes"}}), encoding="utf-8")
+            return True
+        with patch.object(orca_tab.Watch, "back", back):
+            code, out, err, seconds = self.hook("pre", self.PRE, Window, come_back=True)
+        self.assertFalse(self.closed_here(), self.log.read_text(encoding="utf-8"))
+        self.assertEqual(code, 0)
+        self.assertIn("Yes", out)
+
     def test_no_record_or_no_chat_does_not_close(self):
         self.assert_stays("pre", self.PRE, come_back=True)  # No record at all.
         make_record(self.orca, "chat-a", parts={key("unifiedTabs", BOT): "changed"})

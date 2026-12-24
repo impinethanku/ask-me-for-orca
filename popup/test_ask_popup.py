@@ -164,7 +164,10 @@ class ConfigTests(unittest.TestCase):
                 self.assertTrue(ask_config.load()[0]["ORCA_OTHER_CHATS"])
                 self.assertTrue(plugin_bridge.apply({})["values"]["orcaOtherChats"])
                 self.assertFalse(plugin_bridge.apply({"orcaOtherChats": False})["values"]["orcaOtherChats"])
-                self.assertFalse(json.loads(local.read_text(encoding="utf-8"))["ORCA_OTHER_CHATS"])
+                # Not in the settings file: an older Ask Me refuses a key it doesn't know and drops the whole file,
+                # skipped apps, folders and words included.
+                self.assertNotIn("ORCA_OTHER_CHATS", json.loads(local.read_text(encoding="utf-8")))
+                self.assertFalse(ask_config.load()[0]["ORCA_OTHER_CHATS"])
                 self.assertFalse(plugin_bridge.apply({"language": "ko"})["values"]["orcaOtherChats"])  # Orca without it.
                 # The settings window doesn't show the switch, so saving there keeps it as it was.
                 raw = ask_settings.to_form(ask_config.load()[0])
@@ -174,6 +177,14 @@ class ConfigTests(unittest.TestCase):
                 self.assertTrue(plugin_bridge.apply({"orcaOtherChats": True})["values"]["orcaOtherChats"])
                 ask_config.save_values(ask_settings.from_form(raw, "en"))
                 self.assertTrue(ask_config.load()[0]["ORCA_OTHER_CHATS"])
+                # A copy that turned it off keeps it off when its settings are taken over.
+                self.assertFalse(plugin_bridge.apply({"orcaOtherChats": False})["values"]["orcaOtherChats"])
+                old.write_text(local.read_text(encoding="utf-8"), encoding="utf-8")
+                marker = local.with_name(ask_config.OTHER_CHATS_OFF)
+                marker.rename(old.parent / marker.name)
+                local.unlink()
+                self.assertFalse(plugin_bridge.init({})["values"]["orcaOtherChats"])
+                self.assertFalse(ask_config.load()[0]["ORCA_OTHER_CHATS"])
 
     def test_orca_is_taken_off_the_app_list_in_every_saved_form(self):
         import ask_settings

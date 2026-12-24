@@ -79,6 +79,8 @@ def init(_):
                 config = ask_config.validate(values, ask_config.default_values())
             except (OSError, ValueError):
                 continue
+            if source.with_name(ask_config.OTHER_CHATS_OFF).exists():
+                config["ORCA_OTHER_CHATS"] = False
             # Which Orca profile they are for (None: the default one): the folder is shared, and the worker of another
             # profile leaves them alone. Versions before this wrote no "profile", so its being there tells them apart.
             handed = {"values": to_plugin(config), "from": str(source.parent),
@@ -86,7 +88,7 @@ def init(_):
             # Once the local file is there, no later init takes these again: so they are on disk first, for the
             # worker to give Orca even if it ends before it reads this answer. Not written, nothing is saved.
             write_pending(handed)
-            ask_config.save_values(values)
+            ask_config.save_values(values | {"ORCA_OTHER_CHATS": config["ORCA_OTHER_CHATS"]})
             return handed
     return {"values": None}
 

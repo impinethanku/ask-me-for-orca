@@ -10,6 +10,9 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 LOCAL = HERE / "ask-popup.local.json"
 DEFAULTS = HERE / "ask-popup.defaults.json"
+# Beside LOCAL, there while the ORCA_OTHER_CHATS switch is off. Not a key in LOCAL: an older Ask Me refuses a key it
+# doesn't know and drops the whole file, so rolling back would lose the skipped apps, folders and words.
+OTHER_CHATS_OFF = "ask_popup.orca_other_chats_off"
 # Written each time Claude Code runs one of this folder's hooks. The settings window shows it as the live check.
 LAST_CALL = Path(os.environ.get("ASK_POPUP_LASTCALL") or HERE / "ask-popup.lastcall")  # The variable is for tests.
 
@@ -100,11 +103,14 @@ def validate(values, defaults):
 def load():
     defaults = json.loads(DEFAULTS.read_text(encoding="utf-8-sig"))
     try:
-        return validate(json.loads(LOCAL.read_text(encoding="utf-8-sig")), defaults), None
+        config, error = validate(json.loads(LOCAL.read_text(encoding="utf-8-sig")), defaults), None
     except FileNotFoundError:
-        return defaults, None
-    except (OSError, ValueError) as error:
-        return defaults, str(error)
+        config, error = defaults, None
+    except (OSError, ValueError) as failed:
+        config, error = defaults, str(failed)
+    if LOCAL.with_name(OTHER_CHATS_OFF).exists():
+        config["ORCA_OTHER_CHATS"] = False
+    return config, error
 
 
 def record_call(event):
@@ -129,7 +135,8 @@ def save(text):
 
 
 def save_values(values):
-    """Write the local file. Keys already in it and values that differ from the defaults are kept."""
+    """Write the local file. Keys already in it and values that differ from the defaults are kept. The
+    ORCA_OTHER_CHATS switch is a file of its own (OTHER_CHATS_OFF)."""
     base = default_values()
     validate(values, base)
     if "SKIP_FRONT" in values:
@@ -139,7 +146,8 @@ def save_values(values):
         existing = existing if isinstance(existing, dict) else {}
     except (OSError, ValueError):
         existing = {}
-    kept = {key: value for key, value in values.items() if key in existing or base.get(key) != value}
+    kept = {key: value for key, value in values.items()
+            if key != "ORCA_OTHER_CHATS" and (key in existing or base.get(key) != value)}
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=HERE, delete=False) as file:
         temporary = Path(file.name)
         json.dump(kept, file, ensure_ascii=False, indent=2)
@@ -148,3 +156,7 @@ def save_values(values):
         temporary.replace(LOCAL)
     finally:
         temporary.unlink(missing_ok=True)
+    if values.get("ORCA_OTHER_CHATS") is False:
+        LOCAL.with_name(OTHER_CHATS_OFF).touch()
+    elif "ORCA_OTHER_CHATS" in values:
+        LOCAL.with_name(OTHER_CHATS_OFF).unlink(missing_ok=True)

@@ -353,6 +353,48 @@ test('an app list saved while the worker starts is not written over', { timeout:
   }
 })
 
+// The second read of the list at a start is the one before Orca is taken out of the saved list.
+const atSecondRead = (then: () => Promise<void>) => {
+  let reads = 0
+  return withSettings((settings: any) => ({
+    get: async () => {
+      const read = { ...(await settings.get()) }
+      if (read.skipApps === 'orca.exe\nCode.exe' && ++reads === 2) await then()
+      return read
+    }
+  }))
+}
+
+test('the saved language is in effect although the list can\'t be read again', { timeout: 60000 }, async () => {
+  await withLocalSettings()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'ko', skipApps: 'orca.exe\nCode.exe' } })
+  let failed = false
+  const worker = await mountWorker(atSecondRead(async () => { failed = true; throw new Error('settings.get refused') }), { host })
+  try {
+    const shown: any = await worker.request('state')
+    assert.ok(failed)
+    assert.equal(shown.language, 'ko')
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('the list is not written when the plugin is turned off while it is read again', { timeout: 60000 }, async () => {
+  await withLocalSettings()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: 'orca.exe\nCode.exe' } })
+  let release = () => {}
+  let reached = false
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const worker = await mountWorker(atSecondRead(async () => { reached = true; await held }), { host })
+  void worker.request('state').catch(() => {})
+  await until(() => reached)
+  const off = worker.deactivate()
+  release()
+  await off
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  assert.equal(host.data().settings.skipApps, 'orca.exe\nCode.exe')
+})
+
 test('a list being typed in Orca\'s settings page is not written over', { timeout: 60000 }, async () => {
   const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
   await withLocalSettings()

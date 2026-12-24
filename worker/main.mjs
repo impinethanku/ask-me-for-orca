@@ -580,11 +580,14 @@ export default async function activate(orca) {
       // when the worker starts (tidy). A change in Orca's settings page is never written back: the person may still
       // be typing there, such as "OrcaSlicer", and a write would undo what they typed. The list in use goes without
       // Orca either way.
-      if (tidy && !off() && result.orcaDropped && !result.error && !Object.keys(result.errors ?? {}).length &&
-          (await orca.settings.get()).skipApps === listed) await orca.settings.set('skipApps', result.values.skipApps)
+      // What was applied is in effect even if taking Orca out of the list below fails.
       if (result.language) state.language = result.language === 'ko' ? 'ko' : 'en'
       if (typeof result.paused === 'boolean') state.paused = result.paused
       state.settingErrors = [...Object.values(result.errors ?? {}), ...(result.error ? [result.error] : [])]
+      if (tidy && !off() && result.orcaDropped && !result.error && !Object.keys(result.errors ?? {}).length) {
+        const now = await orca.settings.get()
+        if (!off() && now.skipApps === listed) await orca.settings.set('skipApps', result.values.skipApps)
+      }
     } catch (error) {
       state.settingErrors = [error.message]
     }

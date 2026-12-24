@@ -824,7 +824,9 @@ def run_ui(spec, session=None, live_id=None):
                             back = back or late and late[0]
                             # Looked at again after back(): asking for the front window can take seconds, and an
                             # answer may have been started meanwhile.
-                            if back and not protected and not started(live_id) and back.back() and not started(live_id):
+                            # A result already written (sent during back()) is read, not thrown away.
+                            if (back and not protected and not started(live_id) and back.back() and not started(live_id)
+                                    and not op.exists()):
                                 log(f"{mode} closed: its chat is open in Orca")
                                 return None
                             got = board_answer() if session and not spec.get("view") else None
