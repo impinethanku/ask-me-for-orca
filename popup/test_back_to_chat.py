@@ -1229,6 +1229,28 @@ class PopupTests(unittest.TestCase):
         self.elsewhere = ""
         self.assert_stays("pre", self.PRE, come_back=True)
 
+    def test_a_question_just_as_the_user_is_back_from_the_settings_closes(self):
+        """Orca writes the change of view a moment after it: the question still finds "settings", the open popup the
+        chat. An answer started in it keeps it."""
+        make_record(self.orca, "chat-a")
+        for marker in ("", "typing"):
+            with self.subTest(marker=marker):
+                sid = "s-" + uuid4().hex
+                original = ShortWindow.__init__
+                show_view(self.orca, "settings")
+
+                def back(window, *args, **kwargs):
+                    original(window, *args, **kwargs)
+                    show_view(self.orca, "terminal")
+                    if marker:
+                        live.path(sid, marker).write_text("1", encoding="utf-8")
+                with patch.object(ShortWindow, "__init__", back):
+                    if marker:
+                        self.assert_stays("pre", {**self.PRE, "session_id": sid})
+                    else:
+                        self.assert_closed_without_answer(self.hook("pre", {**self.PRE, "session_id": sid}, ShortWindow))
+                self.log.unlink()
+
     def test_orca_behind_does_not_close(self):
         make_record(self.orca, "chat-a")
         self.front = "code.exe" if os.name == "nt" else "code"

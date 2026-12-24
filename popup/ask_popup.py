@@ -734,6 +734,7 @@ def run_ui(spec, session=None, live_id=None):
         sp, op = Path(directory, "spec.json"), Path(directory, "out.json")
         uspec = ui_spec({**spec, "fold": True} if live_id else spec)
         find_places = uspec.pop("find_places", None)  # Only for here: the window's file is JSON.
+        elsewhere = uspec.pop("elsewhere", False)  # Only for here too.
         uspec["draft_dir"] = spec.get("attach_dir", "")  # Where an unsent draft is kept if the time runs out.
         uspec["restore"] = str(Path(directory, "restore.json"))
         uspec["board_draft"] = str(Path(directory, "board_draft"))
@@ -765,6 +766,10 @@ def run_ui(spec, session=None, live_id=None):
         # in the app", unless an answer was started in it. Coming back, not being there already (orca_tab.Watch). Only
         # popups from Orca; never settings or the preview.
         back = orca_tab.Watch(spec.get("places"), orca_front_known) if session and live_id and spec.get("places") else None
+        if back and elsewhere:
+            # The record said so as the popup appeared, even if the user was just back and Orca had not written that yet
+            # (it writes a change of view up to 0.2 s later): the watch's own first read may already find the chat.
+            back.left = True
         late = None  # The same watch, once find_places has found the places beside the open window.
 
         def should_close():
@@ -979,7 +984,9 @@ def show(spec, session, away=True):
     live.put(sid, spec, spec["who"])
     got = None
     try:
-        shown = spec if places is not None else {**spec, "find_places": (lambda: asker(chat), bool(front))}
+        # With Orca in front it appears only when Orca's record says the user is elsewhere in Orca (other_chat_open).
+        shown = ({**spec, "elsewhere": in_orca} if places is not None else
+                 {**spec, "find_places": (lambda: asker(chat), bool(front))})
         got = run_ui(shown, session, live_id=sid)
         if got and not got.get("_board") and (got.pop("_late", False) or session.cancelled() or live.path(sid, "hold").exists()):
             saved = save_late_answer(spec, got)
