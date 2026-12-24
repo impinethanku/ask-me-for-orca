@@ -395,10 +395,10 @@ function buildSettings(){
     var c = el("div", "ctl"); controls.forEach(function(x){ c.appendChild(x); }); r.appendChild(c);
   }
   function pickers(key){
-    var s = el("select", "apps");
-    var first = el("option", null, (F.apps && F.apps.length) ? T.pick_running : T.pick_none); first.value = ""; s.appendChild(first);
-    (F.apps || []).forEach(function(a){ var o = el("option", null, a); o.value = a; s.appendChild(o); });
-    s.disabled = !(F.apps && F.apps.length);
+    var s = el("select", "apps"), apps = (key === "FOCUS_APP" ? F.focus_apps : F.apps) || [];
+    var first = el("option", null, apps.length ? T.pick_running : T.pick_none); first.value = ""; s.appendChild(first);
+    apps.forEach(function(a){ var o = el("option", null, a); o.value = a; s.appendChild(o); });
+    s.disabled = !apps.length;
     s.onchange = function(){ if (s.value) putApp(key, s.value); s.value = ""; };
     side(key, [s, btn(T.pick_exe, "btn2", function(){ post({type: "pickexe", field: key}); })]);
   }

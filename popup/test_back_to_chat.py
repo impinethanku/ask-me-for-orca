@@ -365,12 +365,14 @@ class RecordTests(unittest.TestCase):
     def test_several_orca_windows_are_not_known(self):
         listed = screen_record(self.folder, orca_tab.TAB + "chat-b").with_name("window-list.json")
         main, other = {"windowKey": "main", "kind": "main"}, {"windowKey": "w2", "kind": "detached"}
+        self.assertIs(orca_tab.on_screen(CHAT_A, self.folder), False)  # No file: one window.
         for text, on_screen in ((json.dumps({"version": 1, "windows": [main, other]}), None),
                                 (json.dumps({"version": 1, "windows": [main]}), False),
-                                (json.dumps({"version": 2, "windows": [main, other]}), False),
-                                (json.dumps({"version": 1, "windows": {"w2": other}}), False),
                                 (json.dumps({"version": 1, "windows": [main, "w2", {}]}), False),
-                                (json.dumps([main, other]), False), ("{oops", False), ("[" * 100000, False)):
+                                # A list that can't be read may name another window: not known.
+                                (json.dumps({"version": 2, "windows": [main, other]}), None),
+                                (json.dumps({"version": 1, "windows": {"w2": other}}), None),
+                                (json.dumps([main, other]), None), ("{oops", None), ("[" * 100000, None)):
             with self.subTest(text=text[:80]):
                 listed.write_text(text, encoding="utf-8")
                 self.assertIs(orca_tab.on_screen(CHAT_A, self.folder), on_screen)
@@ -393,10 +395,13 @@ class RecordTests(unittest.TestCase):
             with self.subTest(view=view):
                 show_view(self.folder, view)
                 self.assertEqual([seen(places) for places in (CHAT_A, term, room)], [None] * 3)
-        for text in ("terminal", "{oops", "[]", "{}", '{"activeView": null}', '{"activeView": ["settings"]}', "[" * 100000):
+        show_view(self.folder, "terminal")
+        self.assertIs(seen(CHAT_A), True)
+        # A file that is there but can't be read as a view: not known.
+        for text in ("{oops", "[]", "{}", '{"activeView": null}', '{"activeView": ["settings"]}', "[" * 100000):
             with self.subTest(text=text[:80]):
                 show_view(self.folder, text)
-                self.assertIs(seen(CHAT_A), True)
+                self.assertIsNone(seen(CHAT_A))
         show_view(self.folder, "settings")
         db = make_record(self.folder, "chat-a", parts={key("tabGroupLayouts", BOT): "changed"})
         self.assertIsNot(seen(CHAT_A), True)  # Not even through the group in use.
@@ -1295,6 +1300,16 @@ class PopupTests(unittest.TestCase):
                 with patch.object(ShortWindow, "__init__", start):
                     self.assert_stays("pre", {**self.PRE, "session_id": sid}, come_back=True)
 
+    def test_an_answer_started_while_the_front_window_is_asked_keeps_the_popup(self):
+        make_record(self.orca, "chat-a")
+        sid = "s-" + uuid4().hex
+
+        def back(watch, now=None):  # Asking for the front window can take seconds on macOS and Linux.
+            live.path(sid, "typing").write_text("1", encoding="utf-8")
+            return True
+        with patch.object(orca_tab.Watch, "back", back):
+            self.assert_stays("pre", {**self.PRE, "session_id": sid}, come_back=True)
+
     def test_no_record_or_no_chat_does_not_close(self):
         self.assert_stays("pre", self.PRE, come_back=True)  # No record at all.
         make_record(self.orca, "chat-a", parts={key("unifiedTabs", BOT): "changed"})
@@ -1633,6 +1648,11 @@ class TerminalTabTests(unittest.TestCase):
         (args, kwargs), = self.calls
         self.assertEqual(args, ["fake-orca", "terminal", "show", "--terminal", "term_1", "--json"])  # open_chat's CLI.
         self.assertEqual(kwargs["timeout"], 5)
+
+    def test_opencodes_own_tab_needs_no_call(self):
+        with patch.object(ask_popup, "data", {"tab": TERM, "terminal": "term_1"}, create=True), \
+                patch.object(ask_popup, "terminal_tab", side_effect=AssertionError("asked Orca")):
+            self.assertEqual(ask_popup.asker(""), orca_tab.asker("", TERM))
 
     def test_anything_else_is_not_known(self):
         for name, given in (("refused", {"result": {"ok": False, "error": {"message": "no"}}}),

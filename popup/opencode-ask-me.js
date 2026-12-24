@@ -40,13 +40,15 @@ async function setup(ctx) {
   const own = !process.argv.includes("serve") || process.argv.includes("--stdio");
   const chat = own ? process.env.ORCA_AGENT_SESSION_ID ?? "" : "";
   const tab = own ? process.env.ORCA_TAB_ID ?? "" : "";
+  // Where "Answer in the app" goes without a chat id; with one, the handle isn't the chat's own place.
+  const terminal = own && !chat ? process.env.ORCA_TERMINAL_HANDLE ?? "" : "";
   const open = new Set(), seen = new Set(), stop = new AbortController();
   const id = (form) => `opencode-${form}`.replace(/[^\w-]/g, "-").slice(0, 128);
 
   async function ask(form, cwd) {
     open.add(form.id);
     const reply = typeof ctx.session?.form?.reply === "function"; // Since OpenCode 2.5.
-    const out = await popup("ask", { session_id: id(form.id), agent: "OpenCode", chat, tab, cwd, reply, questions: questionsOf(form) });
+    const out = await popup("ask", { session_id: id(form.id), agent: "OpenCode", chat, tab, terminal, cwd, reply, questions: questionsOf(form) });
     if (!open.delete(form.id) || !out) return;
     try {
       await ctx.session.form.reply({ sessionID: form.sessionID, formID: form.id, answer: answerOf(form, JSON.parse(out).answers) });

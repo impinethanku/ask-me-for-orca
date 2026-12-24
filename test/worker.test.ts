@@ -332,6 +332,27 @@ test('Orca saved in the app list is taken out of Orca\'s own setting, once', { t
   }
 })
 
+test('an app list saved while the worker starts is not written over', { timeout: 60000 }, async () => {
+  await withLocalSettings()
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: 'orca.exe\nCode.exe' } })
+  let edited = false
+  const worker = await mountWorker(withSettings((settings: any) => ({
+    get: async () => {
+      const read = { ...(await settings.get()) }
+      if (!edited) { edited = true; await settings.set('skipApps', 'Notepad.exe') } // Saved just after the start read the old list.
+      return read
+    }
+  })), { host })
+  try {
+    await worker.request('state')
+    await worker.request('pause', { paused: false }) // Queued behind the start.
+    assert.ok(edited)
+    assert.equal(host.data().settings.skipApps, 'Notepad.exe')
+  } finally {
+    await worker.deactivate()
+  }
+})
+
 test('a list being typed in Orca\'s settings page is not written over', { timeout: 60000 }, async () => {
   const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
   await withLocalSettings()

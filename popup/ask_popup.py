@@ -493,7 +493,7 @@ def asker(chat):
     if not orca_tab.usable(chat):
         if mode != "ask":
             tab = os.environ.get("ORCA_TAB_ID", "")
-        elif data.get("terminal"):
+        elif data.get("terminal") and not data.get("tab"):  # OpenCode gives both: its tab needs no call to Orca.
             tab = terminal_tab(str(data["terminal"]))
         else:
             tab = data.get("tab") or ""
@@ -822,7 +822,9 @@ def run_ui(spec, session=None, live_id=None):
                                 log(f"{mode} closed after app reply")
                                 return None
                             back = back or late and late[0]
-                            if back and not protected and not started(live_id) and back.back():
+                            # Looked at again after back(): asking for the front window can take seconds, and an
+                            # answer may have been started meanwhile.
+                            if back and not protected and not started(live_id) and back.back() and not started(live_id):
                                 log(f"{mode} closed: its chat is open in Orca")
                                 return None
                             got = board_answer() if session and not spec.get("view") else None
@@ -1026,13 +1028,14 @@ def settings_spec(values, language, claude_settings, notice=None, errors=None):
     labels = ask_config.LABELS[language]
     text = ask_settings.TEXT[language]
     webview = Path(UI_WV).is_file() and Path(HERE, "wv2").is_dir()
+    apps = ask_settings.visible_apps()
     return {
         "mode": "settings", "title": text["title"], "who": "Ask Me", "color": "#ffd23f",
         "labels": labels, "language": language, "wait_sec": 6 * 3600, "away_sec": 0,
         "form": {
             "text": text, "values": values, "errors": errors or {}, "notice": notice,
             "languages": ask_settings.LANGUAGES, "saved": ask_settings.to_form(ask_config.load()[0]),
-            "hooks": ask_settings.hooks(claude_settings, language), "apps": ask_settings.running_apps(),
+            "hooks": ask_settings.hooks(claude_settings, language), "apps": ask_config.without_orca(apps), "focus_apps": apps,  # Orca is left out of the skip list only.
             "resolved": str(ask_config.attach_path(values.get("ATTACH_DIR") or ".")),
             "webview": text["webview_ok" if webview else "webview_no"],
         },

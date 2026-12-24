@@ -309,8 +309,8 @@ SYSTEM_APPS = {"applicationframehost", "textinputhost", "shellexperiencehost", "
 
 
 def running_apps():
-    """Names of apps with a visible top-level window, for the app pickers. Names only, no window titles. Never Orca:
-    the switch decides for Orca (ask_config.without_orca)."""
+    """Names of apps with a visible top-level window, for the skip list's picker. Names only, no window titles. Never
+    Orca: the switch decides for Orca (ask_config.without_orca)."""
     return ask_config.without_orca(visible_apps())
 
 

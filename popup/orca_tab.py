@@ -115,13 +115,15 @@ OTHER_VIEWS = ("settings", "tasks", "automations", "space", "skills", "plugins",
 
 def in_another_view(db):
     """Whether Orca shows a view with none of the workspace's tabs on screen (OTHER_VIEWS), from active-view.json beside
-    the record in use. None for "activity" and any other name: what is on screen is not known. No file, or one that
-    can't be read or has another shape, counts as the workspace. Never raises."""
+    the record in use. None for "activity", any other name and a file that can't be read or has another shape: what is
+    on screen is not known. No file counts as the workspace. Never raises."""
     try:
         view = json.loads(Path(db).with_name(VIEW).read_text(encoding="utf-8"))["activeView"]
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+    except FileNotFoundError:
         return False
-    if not isinstance(view, str) or view == "terminal":
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return None
+    if view == "terminal":
         return False
     return True if view in OTHER_VIEWS else None
 
@@ -375,14 +377,18 @@ def floating(found, places):
 
 
 def several_windows(db):
-    """Orca has a window besides the main one, from window-list.json beside the record in use. No file, or one that
-    can't be read or has another shape, counts as one window. Never raises."""
+    """Orca has a window besides the main one, from window-list.json beside the record in use. No file counts as one
+    window. None when the file can't be read or has another shape or version: not known. Never raises."""
     try:
         listed = json.loads(Path(db).with_name("window-list.json").read_text(encoding="utf-8"))
-        return listed["version"] == 1 and any(isinstance(w, dict) and isinstance(w.get("kind"), str) and
-                                              w["kind"] != "main" for w in listed["windows"])
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        if listed["version"] != 1 or not isinstance(listed["windows"], list):
+            return None
+        return any(isinstance(w, dict) and isinstance(w.get("kind"), str) and w["kind"] != "main"
+                   for w in listed["windows"])
+    except FileNotFoundError:
         return False
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return None
 
 
 def on_screen(places, folder=None):
@@ -406,7 +412,7 @@ def on_screen(places, folder=None):
     if on is not None:
         if on & shown:
             return True
-        return None if NOT_KNOWN in places or several_windows(db) else False
+        return None if NOT_KNOWN in places or several_windows(db) is not False else False
     return True if active_place(found) in shown else None
 
 

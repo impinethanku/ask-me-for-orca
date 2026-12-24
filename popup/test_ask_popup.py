@@ -208,6 +208,11 @@ class ConfigTests(unittest.TestCase):
                 # The window's list of running apps never offers Orca.
                 with patch.object(ask_settings, "visible_apps", lambda: ["Code", "Orca", "orca-ide"]):
                     self.assertEqual(ask_settings.running_apps(), ["Code"])
+                    # The settings window: Orca can still be picked as the app "Answer in the app" brings forward.
+                    with patch.object(ask_settings, "hooks", lambda *args: {}):
+                        form = ask_popup.settings_spec(ask_settings.to_form(ask_config.load()[0]), "en",
+                                                       Path(directory, "settings.json"))["form"]
+                    self.assertEqual((form["apps"], form["focus_apps"]), (["Code"], ["Code", "Orca", "orca-ide"]))
         self.assertEqual(ask_config.default_values()["SKIP_FRONT"], [])
         self.assertTrue(ask_config.default_values()["ORCA_OTHER_CHATS"])
 

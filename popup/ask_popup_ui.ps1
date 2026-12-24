@@ -435,7 +435,7 @@ if ($SET) {
   }
   function Add-AppPicker($key) {
     $r = New-Row
-    $apps = @($F.apps)
+    $apps = @($(if ($key -eq "FOCUS_APP") { $F.focus_apps } else { $F.apps }))
     $c = New-Combo (@($(if ($apps.Count) { $T.pick_running } else { $T.pick_none })) + $apps) ($W - (px 150))
     $c.SelectedIndex = 0; $c.Enabled = $apps.Count -gt 0; $c.Tag = $key
     $c.Add_SelectionChangeCommitted({ param($cx, $e) try { if ($cx.SelectedIndex -gt 0) { Put-App ([string]$cx.Tag) ([string]$cx.SelectedItem) }; $cx.SelectedIndex = 0 } catch { Log "pick error: $_" } })

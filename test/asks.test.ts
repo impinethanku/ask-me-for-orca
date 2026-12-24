@@ -245,7 +245,7 @@ test('OpenCode repeats neither active nor settled forms', async () => {
 test('OpenCode names the terminal tab it runs in only when it serves that one terminal', async () => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   const previous = (globalThis as any).__askMeSpawn
-  const argv = [...process.argv], env = { tab: process.env.ORCA_TAB_ID, chat: process.env.ORCA_AGENT_SESSION_ID }
+  const argv = [...process.argv], env = { tab: process.env.ORCA_TAB_ID, chat: process.env.ORCA_AGENT_SESSION_ID, handle: process.env.ORCA_TERMINAL_HANDLE }
   const inputs: any[] = []
   const spawnPopup = (_python: string, args: string[]) => {
     const child: any = new EventEmitter()
@@ -280,19 +280,25 @@ test('OpenCode names the terminal tab it runs in only when it serves that one te
     const fake = source.replace('import { spawn } from "node:child_process";', 'const spawn = globalThis.__askMeSpawn; // tab')
     const plugin = (await import('data:text/javascript;base64,' + Buffer.from(fake).toString('base64'))).default
     process.env.ORCA_TAB_ID = 'tab-term-1'
+    process.env.ORCA_TERMINAL_HANDLE = 'term_1'
     delete process.env.ORCA_AGENT_SESSION_ID
     const own = await asked(plugin)
+    assert.equal(own.terminal, 'term_1') // Where "Answer in the app" and the panel's list go.
+    process.env.ORCA_AGENT_SESSION_ID = 'chat-a' // With a chat id the handle isn't the chat's own place.
+    assert.equal((await asked(plugin)).terminal, '')
+    delete process.env.ORCA_AGENT_SESSION_ID
     assert.equal(own.tab, 'tab-term-1')
     assert.equal(own.chat, '')
     process.argv.push('serve') // A server can serve several terminals: its own tab is not the one that asked.
     const served = await asked(plugin)
     assert.equal(served.tab, '')
+    assert.equal(served.terminal, '')
     assert.equal(served.chat, '')
     process.argv.push('--stdio') // Run for one terminal over stdio.
     assert.equal((await asked(plugin)).tab, 'tab-term-1')
   } finally {
     process.argv.splice(0, process.argv.length, ...argv)
-    for (const [name, value] of [['ORCA_TAB_ID', env.tab], ['ORCA_AGENT_SESSION_ID', env.chat]] as const) {
+    for (const [name, value] of [['ORCA_TAB_ID', env.tab], ['ORCA_AGENT_SESSION_ID', env.chat], ['ORCA_TERMINAL_HANDLE', env.handle]] as const) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
