@@ -144,6 +144,7 @@
  "test_back_to_chat.PopupTests.test_a_chat_already_open_does_not_close",
  "test_back_to_chat.PopupTests.test_a_record_of_another_shape_keeps_the_popup",
  "test_back_to_chat.PopupTests.test_another_chat_does_not_close",
+ "test_back_to_chat.PopupTests.test_answer_in_the_app_goes_to_the_terminal_of_a_hook_without_a_chat",
  "test_back_to_chat.PopupTests.test_claude_code_question_closes_on_its_chat",
  "test_back_to_chat.PopupTests.test_claude_code_reply_question_closes_on_its_chat",
  "test_back_to_chat.PopupTests.test_folded_popup_closes_on_its_chat",

@@ -982,6 +982,10 @@ def show(spec, session, away=True):
             if saved:
                 got["draft"] = saved
         if got and got.get("skip") and spec["focus_app"].casefold() == "orca" and not session.cancelled():
+            # A hook in a terminal knows that terminal's handle. With a chat id the handle isn't the chat's own place,
+            # and in "ask" the environment is the worker's.
+            if mode != "ask" and not orca_tab.usable(chat):
+                terminal = terminal or os.environ.get("ORCA_TERMINAL_HANDLE", "")
             open_chat(chat or "", data["cwd"], terminal)  # The window itself already brought Orca to the front.
         return got
     finally:

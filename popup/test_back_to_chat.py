@@ -1137,6 +1137,22 @@ class PopupTests(unittest.TestCase):
             self.assert_closed_without_answer(self.hook("pre", {**self.PRE, "session_id": sid}, come_back=True))
         self.assertFalse(live.path(sid, "min").exists())
 
+    def test_answer_in_the_app_goes_to_the_terminal_of_a_hook_without_a_chat(self):
+        self.front, self.config["FOCUS_APP"] = self.elsewhere, "Orca"
+        ask = {**PopupTests.OTHER, "chat": ""}
+        for mode, data, chat, handle, terminal in (
+                ("pre", self.PRE, "", "term_1", "term_1"), ("stop", self.STOP, "", "term_1", "term_1"),
+                ("pre", self.PRE, "", None, ""), ("pre", self.PRE, "chat-a", "structworker_1", ""),
+                ("ask", ask, "", "term_worker", ""), ("ask", {**ask, "terminal": "term_2"}, "", "term_worker", "term_2")):
+            with self.subTest(mode=mode, chat=chat, handle=handle), \
+                    patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": chat, "ORCA_TERMINAL_HANDLE": handle or ""}), \
+                    patch.object(ask_popup, "run_ui", lambda *args, **kwargs: {"skip": True}):
+                if handle is None:
+                    del os.environ["ORCA_TERMINAL_HANDLE"]
+                self.opened.clear()
+                self.assertEqual(self.hook(mode, data)[0], 0)
+                self.assertEqual([(args[0], args[2]) for args in self.opened], [(chat, terminal)])
+
     def test_mac_and_linux_front_names(self):
         for front in ("orca", "Orca.exe".lower()):
             with self.subTest(front=front):
