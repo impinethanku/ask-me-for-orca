@@ -1643,6 +1643,18 @@ class PlaceTests(unittest.TestCase):
                                       {"ORCA_AGENT_SESSION_ID": ""}), True)  # A chat id comes first: chat-b isn't shown.
         self.assertEqual(self.shown_terminals, ["term_1"])
 
+    def test_going_to_another_app_while_the_terminal_is_found_goes_by_its_list(self):
+        self.screen(TERM)
+        question = {**PopupTests.OTHER, "chat": "", "terminal": "term_1"}
+        orca = self.front
+        for listed, now, appears in (((), self.elsewhere, True), ((self.elsewhere,), self.elsewhere, False), ((), "", False)):
+            def leave(handle):
+                self.front = now
+                return TERM
+            with self.subTest(listed=listed, now=now), patch.object(ask_popup, "terminal_tab", leave):
+                self.front, self.config["SKIP_FRONT"] = orca, list(listed)
+                self.assertEqual(self.appears("ask", question, {"ORCA_AGENT_SESSION_ID": ""}), appears)
+
     def test_the_floating_panel_stays(self):
         self.screen(orca_tab.TAB + "chat-b", "terminal-1")
         self.assertEqual(self.shown(FLOAT_CHAT), [False] * 4)

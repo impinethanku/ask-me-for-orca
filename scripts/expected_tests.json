@@ -136,6 +136,7 @@
  "test_back_to_chat.PlaceTests.test_a_thread_member_with_its_thread_on_screen_stays",
  "test_back_to_chat.PlaceTests.test_another_app_in_front_is_as_before",
  "test_back_to_chat.PlaceTests.test_ask_never_takes_the_popups_own_terminal_tab",
+ "test_back_to_chat.PlaceTests.test_going_to_another_app_while_the_terminal_is_found_goes_by_its_list",
  "test_back_to_chat.PlaceTests.test_orca_terminal_show_runs_once_for_each_popup",
  "test_back_to_chat.PlaceTests.test_reads_for_the_choice",
  "test_back_to_chat.PlaceTests.test_the_floating_panel_stays",

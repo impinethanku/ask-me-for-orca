@@ -952,6 +952,11 @@ def show(spec, session, away=True):
     places = None
     if in_orca:
         places = asker(chat) if config["ORCA_OTHER_CHATS"] else frozenset()
+        if places and mode == "ask" and not orca_tab.usable(chat) and data.get("terminal"):
+            # `orca terminal show` can take seconds: the user may be in another app by now. Not known is not that.
+            front = front_exe() or front
+            in_orca = orca_in_front(front)
+    if in_orca:
         skip = not other_chat_open(front, places)
     else:
         skip = front in {name.casefold() for name in config["SKIP_FRONT"]}
@@ -970,7 +975,7 @@ def show(spec, session, away=True):
     live.put(sid, spec, spec["who"])
     got = None
     try:
-        shown = spec if in_orca else {**spec, "find_places": (lambda: asker(chat), bool(front))}
+        shown = spec if places is not None else {**spec, "find_places": (lambda: asker(chat), bool(front))}
         got = run_ui(shown, session, live_id=sid)
         if got and not got.get("_board") and (got.pop("_late", False) or session.cancelled() or live.path(sid, "hold").exists()):
             saved = save_late_answer(spec, got)
