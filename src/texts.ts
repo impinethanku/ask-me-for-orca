@@ -18,7 +18,7 @@ const en = {
   seconds: 'seconds',
   skipApps: 'No popup while in these apps',
   orcaOtherChats: "Show other chats' questions in Orca",
-  orcaOtherChatsOn: 'No popups from the open chat.',
+  orcaOtherChatsOn: 'No popups from a chat on screen.',
   orcaOtherChatsOff: 'No popups while you use Orca.',
   appsHelp: 'One per line. Orca is set above.',
   skipFolders: 'No popup from these folders',
@@ -78,7 +78,7 @@ const ko: typeof en = {
   seconds: '초',
   skipApps: '팝업을 띄우지 않을 앱',
   orcaOtherChats: 'Orca 사용 중에도 다른 채팅 질\u2060문 띄우기', // No line break inside the word in a narrow panel.
-  orcaOtherChatsOn: '열어 둔 채팅의 질문은 띄우지 않습니다.',
+  orcaOtherChatsOn: '화면에 보이는 채팅의 질문은 띄우지 않습니다.',
   orcaOtherChatsOff: 'Orca 사용 중에는 질문을 띄우지 않습니다.',
   appsHelp: '한 줄에 하나씩. Orca는 위에서 정합니다.',
   skipFolders: '팝업을 띄우지 않을 폴더',
