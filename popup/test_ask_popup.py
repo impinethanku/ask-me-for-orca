@@ -202,14 +202,11 @@ class ConfigTests(unittest.TestCase):
                         self.assertEqual(ask_config.load()[0]["SKIP_FRONT"], kept)  # Read from the file.
                         ask_config.save_values({"SKIP_FRONT": saved})
                         self.assertEqual(json.loads(local.read_text(encoding="utf-8"))["SKIP_FRONT"], kept)  # Saved.
-                # Orca's setting: the list in effect has no Orca, and the worker is told to write it back.
+                # Orca's setting: the list in effect has no Orca.
                 local.write_text("{}", encoding="utf-8")
                 got = plugin_bridge.apply({"skipApps": "orca.exe\nCode.exe"})
                 code = "Code.exe" if os.name == "nt" else "Code"
-                self.assertEqual((got["values"]["skipApps"], got["orcaDropped"]), (code, True))
-                got = plugin_bridge.apply({"skipApps": "Code.exe"})
-                self.assertEqual((got["values"]["skipApps"], got["orcaDropped"]), (code, False))
-                self.assertFalse(plugin_bridge.apply({})["orcaDropped"])
+                self.assertEqual(got["values"]["skipApps"], code)
                 # An older copy's settings taken over on the first start.
                 local.unlink()
                 old.write_text('{"SKIP_FRONT": ["Orca.app", "Code.exe"], "ORCA_OTHER_CHATS": false}', encoding="utf-8")

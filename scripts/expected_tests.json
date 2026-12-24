@@ -146,6 +146,7 @@
  "test_back_to_chat.PopupTests.test_a_question_just_as_the_user_is_back_from_the_settings_closes",
  "test_back_to_chat.PopupTests.test_a_record_of_another_shape_keeps_the_popup",
  "test_back_to_chat.PopupTests.test_an_answer_sent_while_the_front_window_is_asked_is_kept",
+ "test_back_to_chat.PopupTests.test_an_answer_written_as_the_popup_is_closed_is_read",
  "test_back_to_chat.PopupTests.test_an_answer_started_while_the_front_window_is_asked_keeps_the_popup",
  "test_back_to_chat.PopupTests.test_another_chat_does_not_close",
  "test_back_to_chat.PopupTests.test_answer_in_the_app_goes_to_the_terminal_of_a_hook_without_a_chat",

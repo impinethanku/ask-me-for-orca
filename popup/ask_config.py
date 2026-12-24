@@ -136,7 +136,8 @@ def save(text):
 
 def save_values(values):
     """Write the local file. Keys already in it and values that differ from the defaults are kept. The
-    ORCA_OTHER_CHATS switch is a file of its own (OTHER_CHATS_OFF)."""
+    ORCA_OTHER_CHATS switch is a file of its own (OTHER_CHATS_OFF), changed after the local file: if that fails, the
+    rest stays saved, the switch keeps its old value and the OSError reaches the caller."""
     base = default_values()
     validate(values, base)
     if "SKIP_FRONT" in values:

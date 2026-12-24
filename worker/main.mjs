@@ -571,23 +571,15 @@ export default async function activate(orca) {
   }
 
   // The panel shows what was saved and is in effect, never just what was asked for.
-  async function applySettings({ tidy = false } = {}) {
+  // Orca's own copy of the app list is not written here: one that still names Orca keeps naming it, and the list in
+  // use goes without it (ask_config.without_orca). Orca has no call that sets a value only if it is still the one read,
+  // so a write could undo what was just saved in Orca's settings page.
+  async function applySettings() {
     try {
-      const given = await orca.settings.get()
-      const listed = given.skipApps // As read: a newer one saved meanwhile is not written over.
-      const result = await bridge('apply', given)
-      // Orca dropped from an older app list (ask_config.without_orca) is dropped from Orca's own setting too, once,
-      // when the worker starts (tidy). A change in Orca's settings page is never written back: the person may still
-      // be typing there, such as "OrcaSlicer", and a write would undo what they typed. The list in use goes without
-      // Orca either way.
-      // What was applied is in effect even if taking Orca out of the list below fails.
+      const result = await bridge('apply', await orca.settings.get())
       if (result.language) state.language = result.language === 'ko' ? 'ko' : 'en'
       if (typeof result.paused === 'boolean') state.paused = result.paused
       state.settingErrors = [...Object.values(result.errors ?? {}), ...(result.error ? [result.error] : [])]
-      if (tidy && !off() && result.orcaDropped && !result.error && !Object.keys(result.errors ?? {}).length) {
-        const now = await orca.settings.get()
-        if (!off() && now.skipApps === listed) await orca.settings.set('skipApps', result.values.skipApps)
-      }
     } catch (error) {
       state.settingErrors = [error.message]
     }
@@ -674,18 +666,20 @@ export default async function activate(orca) {
     if (off() || !now) return
     if (fresh) {
       pending.before = now
+      pending.appsNoted = true // Noted with "" as the app list's default: see unchanged.
       await writeWhole(PENDING, JSON.stringify(pending))
       if (off()) return
     }
     const before = pending.before ?? await defaults()
     if (off()) return
     // The app list's default was "orca.exe" before Orca came off it (1.0.6) and is "" now: Orca gives the new default
-    // for a list never saved, and keeps the old one where it was saved. Either default, before and now, is a list the
-    // person did not change, so the local file's list is given. A list put back to "" on purpose since can't be told
-    // from that, and is given too; any other list in Orca's settings is the person's own and is kept.
+    // for a list never saved, and keeps the old one where it was saved. So where what Orca had was noted by 1.0.6 or
+    // before, or not at all, either default is a list the person did not change, and the local file's list is given: a
+    // list put back to "" since can't be told from that. Noted by this version (`appsNoted`), a list that differs was
+    // changed by the person, one emptied too; any such list, and any other than a default, is kept.
     const untouched = (value) => SKIP_DEFAULTS.includes(value)
     const unchanged = (now, key) => isDeepStrictEqual(now[key], before[key]) || (!pending.before && now[key] === undefined) ||
-      (key === 'skipApps' && untouched(now[key]) && untouched(before[key]))
+      (key === 'skipApps' && !pending.appsNoted && untouched(now[key]) && untouched(before[key]))
     const took = []
     let writing = true
     // A PENDING that could not be read is not written over: what the local file gives in its place is in STOOD_IN.
@@ -798,7 +792,7 @@ export default async function activate(orca) {
     const pending = started.values ? { values: started.values, from: started.from, profile: started.profile ?? null } : await readPending()
     if (pending?.values) await handOver(pending, !!started.values)
     if (off()) return
-    await applySettings({ tidy: true })
+    await applySettings()
     if (off()) return
     await refreshHooks()
     if (off()) return

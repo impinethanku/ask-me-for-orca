@@ -827,8 +827,16 @@ def run_ui(spec, session=None, live_id=None):
                             # A result already written (sent during back()) is read, not thrown away.
                             if (back and not protected and not started(live_id) and back.back() and not started(live_id)
                                     and not op.exists()):
-                                log(f"{mode} closed: its chat is open in Orca")
-                                return None
+                                process.kill()  # First, so that nothing is written after the read below.
+                                process.wait()
+                                try:  # Written since the look above: read, unless the kill cut it short.
+                                    got = json.loads(op.read_text(encoding="utf-8-sig"))
+                                except (OSError, ValueError):
+                                    log(f"{mode} closed: its chat is open in Orca")
+                                    return None
+                                if live.path(live_id, "hold").exists():
+                                    got["_late"] = True
+                                return got
                             got = board_answer() if session and not spec.get("view") else None
                             if isinstance(got, dict) and got:
                                 log(f"{mode} board answer")

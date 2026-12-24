@@ -313,86 +313,21 @@ test('settings saved in the panel reach Orca, wrong ones do not', { ...windows, 
   }
 })
 
-test('Orca saved in the app list is taken out of Orca\'s own setting, once', { timeout: 60000 }, async () => {
+test('Orca saved in the app list stays in Orca\'s own setting, unused: the start writes nothing there', { timeout: 60000 }, async () => {
   await withLocalSettings()
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: 'orca.exe\nCode.exe', orcaOtherChats: false } })
   const worker = await mountWorker(main, { host })
   try {
     await worker.request('state')
-    const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
-    await until(() => host.callsOf('settings.set').some((c: any) => JSON.stringify(c).includes('skipApps')))
-    await settled(worker, host, writeOf(host, 'skipApps')) // The write echoes back after 300 ms: it must not be written again.
-    const written = host.callsOf('settings.set').map((c: any) => JSON.stringify(c)).filter((c: string) => c.includes('skipApps'))
-    assert.equal(written.length, 1, written.join())
-    assert.ok(written[0].includes(JSON.stringify(code)) && !/orca/i.test(written[0]), written[0])
-    const { values }: any = await worker.request('form')
-    assert.deepEqual([values.skipApps, values.orcaOtherChats], [code, false]) // The switch keeps what was saved.
-  } finally {
-    await worker.deactivate()
-  }
-})
-
-test('an app list saved while the worker starts is not written over', { timeout: 60000 }, async () => {
-  await withLocalSettings()
-  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: 'orca.exe\nCode.exe' } })
-  let edited = false
-  const worker = await mountWorker(withSettings((settings: any) => ({
-    get: async () => {
-      const read = { ...(await settings.get()) }
-      if (!edited) { edited = true; await settings.set('skipApps', 'Notepad.exe') } // Saved just after the start read the old list.
-      return read
-    }
-  })), { host })
-  try {
-    await worker.request('state')
     await worker.request('pause', { paused: false }) // Queued behind the start.
-    assert.ok(edited)
-    assert.equal(host.data().settings.skipApps, 'Notepad.exe')
+    const code = process.platform === 'win32' ? 'Code.exe' : 'Code'
+    assert.deepEqual(host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps'), [])
+    assert.equal(host.data().settings.skipApps, 'orca.exe\nCode.exe') // Kept for an older version put back.
+    const { values }: any = await worker.request('form')
+    assert.deepEqual([values.skipApps, values.orcaOtherChats], [code, false]) // The list in use goes without Orca.
   } finally {
     await worker.deactivate()
   }
-})
-
-// The second read of the list at a start is the one before Orca is taken out of the saved list.
-const atSecondRead = (then: () => Promise<void>) => {
-  let reads = 0
-  return withSettings((settings: any) => ({
-    get: async () => {
-      const read = { ...(await settings.get()) }
-      if (read.skipApps === 'orca.exe\nCode.exe' && ++reads === 2) await then()
-      return read
-    }
-  }))
-}
-
-test('the saved language is in effect although the list can\'t be read again', { timeout: 60000 }, async () => {
-  await withLocalSettings()
-  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'ko', skipApps: 'orca.exe\nCode.exe' } })
-  let failed = false
-  const worker = await mountWorker(atSecondRead(async () => { failed = true; throw new Error('settings.get refused') }), { host })
-  try {
-    const shown: any = await worker.request('state')
-    assert.ok(failed)
-    assert.equal(shown.language, 'ko')
-  } finally {
-    await worker.deactivate()
-  }
-})
-
-test('the list is not written when the plugin is turned off while it is read again', { timeout: 60000 }, async () => {
-  await withLocalSettings()
-  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', skipApps: 'orca.exe\nCode.exe' } })
-  let release = () => {}
-  let reached = false
-  const held = new Promise<void>((resolve) => { release = resolve })
-  const worker = await mountWorker(atSecondRead(async () => { reached = true; await held }), { host })
-  void worker.request('state').catch(() => {})
-  await until(() => reached)
-  const off = worker.deactivate()
-  release()
-  await off
-  await new Promise((resolve) => setTimeout(resolve, 500))
-  assert.equal(host.data().settings.skipApps, 'orca.exe\nCode.exe')
 })
 
 test('a list being typed in Orca\'s settings page is not written over', { timeout: 60000 }, async () => {
@@ -1649,6 +1584,7 @@ async function handOver(stop: (host: any, off: () => void) => { module?: any, at
     }
     const handed = JSON.parse(await readFile(pending, 'utf8'))
     assert.equal(handed.values.skipApps, 'Code.exe')
+    assert.equal(handed.appsNoted, handed.before && true) // Said with what Orca had, when that was noted.
     const given = Object.fromEntries(first.callsOf('settings.set').map(({ key, value }: any) => [key, value]))
     const second = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { ...defaults, ...given, skipApps: 'notepad.exe' } })
     let orca: any
@@ -1909,6 +1845,16 @@ async function handing(file: object | null, wrap: (given: any) => object, test: 
     else await rm(local, { force: true })
   }
 }
+
+// Noted by this version (`appsNoted`), "orca.exe" was saved in Orca's settings, so "" now is a list the person emptied.
+test('an app list emptied after this version noted it is not filled again by the hand-over', { timeout: 60000 }, async () => {
+  await handing({ values: { skipApps: 'Code.exe' }, from: 'old', before: { ...defaults, skipApps: 'orca.exe' }, appsNoted: true }, () => ({}), async (worker, host) => {
+    assert.equal(((await worker.request('state')) as any).problem, '')
+    assert.deepEqual(host.callsOf('settings.set').filter((c: any) => c.key === 'skipApps'), [])
+    assert.deepEqual(JSON.parse(await readFile(local, 'utf8')).SKIP_FRONT, [])
+    assert.equal(await exists(pending), false)
+  }, { ...defaults, skipApps: '' })
+})
 
 // skipApps' default was "orca.exe" up to 1.0.6 and is "" now. A start of 1.0.6 that did not finish giving its settings
 // leaves the app list to give: whichever of the two defaults Orca has, before and now, the list is the person's

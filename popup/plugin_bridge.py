@@ -97,9 +97,6 @@ def apply(given):
     """Save the settings typed in Orca or in the panel. Returns what is in effect afterwards, not what was asked."""
     current = ask_config.load()[0]
     asked = "paused" in given
-    # An older list in Orca's settings that still names Orca: the worker writes the list back without it.
-    typed = [line for line in str(given.get("skipApps", "")).splitlines() if line.strip()]
-    dropped = ask_config.without_orca(typed) != typed
     given = to_plugin(current) | given
     result = {"errors": {}}
     # Pausing is applied on its own: a wrong value in another field must not leave popups running.
@@ -122,7 +119,7 @@ def apply(given):
     except OSError as error:
         result["error"] = str(error)
     values = to_plugin(ask_config.load()[0])
-    return result | {"paused": values["paused"], "language": values["language"], "values": values, "orcaDropped": dropped}
+    return result | {"paused": values["paused"], "language": values["language"], "values": values}
 
 
 def hooks(_):

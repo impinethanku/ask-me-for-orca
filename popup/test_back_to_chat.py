@@ -1335,6 +1335,26 @@ class PopupTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Yes", out)
 
+    def test_an_answer_written_as_the_popup_is_closed_is_read(self):
+        # Written after the last look for a result, before the window is gone; whole, or cut short by the kill.
+        for written, sent in ((json.dumps({"answers": {"Keep the old file?": "Yes"}}), True), ('{"answers": ', False)):
+            with self.subTest(sent=sent):
+                make_record(self.orca, "chat-a")
+
+                class Window(ShortWindow):
+                    def __init__(window, command, *args, **kwargs):
+                        super().__init__()
+                        window.result = Path(command[-1])
+
+                    def kill(window):
+                        window.result.write_text(written, encoding="utf-8")
+                        super().kill()
+                code, out, err, seconds = self.hook("pre", self.PRE, Window, come_back=True)
+                self.assertEqual(code, 0, err)
+                self.assertEqual("Yes" in out and "answers" in out, sent, out)
+                self.assertEqual(self.log.exists() and self.closed_here(), not sent)
+                self.log.unlink(missing_ok=True)
+
     def test_no_record_or_no_chat_does_not_close(self):
         self.assert_stays("pre", self.PRE, come_back=True)  # No record at all.
         make_record(self.orca, "chat-a", parts={key("unifiedTabs", BOT): "changed"})
