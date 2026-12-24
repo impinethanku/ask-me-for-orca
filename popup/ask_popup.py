@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -647,6 +648,20 @@ def other_chat_open(front, places):
         return False
 
 
+def watch_later(find, elsewhere):
+    """A list that holds None until find() has given the places (find may wait seconds for Orca's CLI), then their
+    Watch. elsewhere: another app was in front when the popup appeared, so the user was seen elsewhere (Watch.left)
+    even if they are back in Orca by the time the places are known."""
+    found = [None]
+
+    def look():
+        watch = orca_tab.Watch(find(), orca_front_known)
+        watch.left = elsewhere
+        found[0] = watch
+    threading.Thread(target=look, daemon=True).start()
+    return found
+
+
 def ui_page(spec):
     """WebView2판 창 HTML 한 장: ask_ui.html에 spec(본문·질문은 HTML로 바꿔서)을 넣는다."""
     import ask_md
@@ -718,6 +733,7 @@ def run_ui(spec, session=None, live_id=None):
             cleanup.callback(live.clear_typing, live_id)
         sp, op = Path(directory, "spec.json"), Path(directory, "out.json")
         uspec = ui_spec({**spec, "fold": True} if live_id else spec)
+        find_places = uspec.pop("find_places", None)  # Only for here: the window's file is JSON.
         uspec["draft_dir"] = spec.get("attach_dir", "")  # Where an unsent draft is kept if the time runs out.
         uspec["restore"] = str(Path(directory, "restore.json"))
         uspec["board_draft"] = str(Path(directory, "board_draft"))
@@ -749,6 +765,7 @@ def run_ui(spec, session=None, live_id=None):
         # in the app", unless an answer was started in it. Coming back, not being there already (orca_tab.Watch). Only
         # popups from Orca; never settings or the preview.
         back = orca_tab.Watch(spec.get("places"), orca_front_known) if session and live_id and spec.get("places") else None
+        late = None  # The same watch, once find_places has found the places beside the open window.
 
         def should_close():
             nonlocal protected, closed_at
@@ -780,6 +797,8 @@ def run_ui(spec, session=None, live_id=None):
                     creationflags=NO_WINDOW if os.name == "nt" else 0,
                 ) as process:
                     try:
+                        if find_places and session and live_id and late is None:
+                            late = watch_later(*find_places)
                         touched = 0
                         while process.poll() is None and time.monotonic() < deadline:
                             if live_id and live.path(live_id, "hold").exists():
@@ -790,6 +809,7 @@ def run_ui(spec, session=None, live_id=None):
                             if should_close():
                                 log(f"{mode} closed after app reply")
                                 return None
+                            back = back or late and late[0]
                             if back and not protected and not started(live_id) and back.back():
                                 log(f"{mode} closed: its chat is open in Orca")
                                 return None
@@ -927,7 +947,9 @@ def show(spec, session, away=True):
     front = front_exe()
     in_orca = orca_in_front(front)
     # Orca in front is the switch's alone (other_chat_open); the app list is for the other apps.
-    places = None  # What shows the one that asked in Orca: worked out once, only for a popup that may appear.
+    # What shows the one that asked in Orca: worked out once, only for a popup that may appear. With another app in
+    # front it doesn't decide whether to appear, so the window opens first and run_ui works it out beside it.
+    places = None
     if in_orca:
         places = asker(chat) if config["ORCA_OTHER_CHATS"] else frozenset()
         skip = not other_chat_open(front, places)
@@ -942,13 +964,14 @@ def show(spec, session, away=True):
     terminal = data.get("terminal") or ""
     spec = popup_spec(config, spec, data.get("who") or project_name(), asker_color(), away)
     # run_ui closes the popup when the user opens what shows the one that asked in Orca.
-    spec["places"] = sorted(map(list, asker(chat) if places is None else places))
+    spec["places"] = sorted(map(list, places or ()))
     board_put(spec, not spec.get("view"))
     past = live.remember(spec, spec["who"], chat or "", data["cwd"], terminal)
     live.put(sid, spec, spec["who"])
     got = None
     try:
-        got = run_ui(spec, session, live_id=sid)
+        shown = spec if in_orca else {**spec, "find_places": (lambda: asker(chat), bool(front))}
+        got = run_ui(shown, session, live_id=sid)
         if got and not got.get("_board") and (got.pop("_late", False) or session.cancelled() or live.path(sid, "hold").exists()):
             saved = save_late_answer(spec, got)
             if saved:

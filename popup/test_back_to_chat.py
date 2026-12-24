@@ -1740,6 +1740,28 @@ class PlacePopupTests(unittest.TestCase):
                                                         come_back=True))
         self.assertEqual(self.shown_terminals, ["term_1"])  # Once, not while watching.
 
+    def test_another_app_in_front_opens_the_window_before_the_terminal_is_found(self):
+        """`orca terminal show` can take 5 seconds: the window doesn't wait for it, and coming back to the terminal
+        while it still runs counts."""
+        screen_record(self.orca, TERM)
+        shown, asked = [], []
+
+        class Window(FakeWindow):
+            def __init__(window, *args, **kwargs):
+                shown.append(time.monotonic())
+                FakeWindow.__init__(window, *args, **kwargs)
+
+        def slow(handle):
+            asked.append(time.monotonic())
+            time.sleep(1)
+            return TERM
+        start = time.monotonic()
+        with patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": ""}), patch.object(ask_popup, "terminal_tab", slow):
+            self.assert_closed_without_answer(self.hook("ask", {**PopupTests.OTHER, "chat": "", "terminal": "term_1"},
+                                                        Window, come_back=True))
+        self.assertLess(shown[0] - start, 0.8)
+        self.assertEqual(len(asked), 1)
+
     def test_another_thread_does_not_close(self):
         make_rooms(self.orca)
         screen_record(self.orca, "other-thread-tab")

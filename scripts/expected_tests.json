@@ -121,6 +121,7 @@
  "test_back_to_chat.OtherChatTests.test_the_switch_off_keeps_every_question_in_orca",
  "test_back_to_chat.PlacePopupTests.test_a_room_question_closes_on_its_room_or_thread",
  "test_back_to_chat.PlacePopupTests.test_a_terminal_question_closes_on_its_terminal",
+ "test_back_to_chat.PlacePopupTests.test_another_app_in_front_opens_the_window_before_the_terminal_is_found",
  "test_back_to_chat.PlacePopupTests.test_another_thread_does_not_close",
  "test_back_to_chat.PlacePopupTests.test_started_answer_does_not_close",
  "test_back_to_chat.PlaceTests.test_a_record_not_known_stays",
