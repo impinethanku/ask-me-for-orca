@@ -156,17 +156,10 @@ def session(db):
     return group_id, groups, tabs, layout, floating
 
 
-def active_chat(found):
-    """The chat id of the tab open now in the group in use (where the user types), from what session() read, or "" when
-    it is not a chat or can't be known. Other groups of a split screen are not looked at: on_screen looks at every
-    group."""
-    place = active_place(found)
-    return place[1] if place and place[0] == "chat" else ""
-
-
 def active_place(found):
-    """The place the tab open now in the group in use shows, from what session() read: ("chat", chat id),
-    ("room", room or thread id) or ("terminal", tab id). None when it is none of these or can't be known."""
+    """The place the tab open now in the group in use (where the user types) shows, from what session() read:
+    ("chat", chat id), ("room", room or thread id) or ("terminal", tab id). None when it is none of these or can't be
+    known. Other groups of a split screen are not looked at: on_screen looks at every group."""
     if found is None:
         return None
     group_id, groups, tabs = found[:3]
@@ -217,16 +210,11 @@ def shown_groups(group_ids, layout):
     return set(found)
 
 
-def shown_chats(db):
-    """The places on screen now in Orca, in every group of the workspace shown (a split screen has more than one), as a
-    set of ("chat", chat id), ("room", room or thread id) and ("terminal", tab id): empty when every tab on screen
-    surely shows none of them (a file, a browser). None when that can't be known: the record can't be read or has
-    another shape, a group on screen has no tab, or a tab is of a kind not known."""
-    return screen_chats(session(db))
-
-
 def screen_chats(found):
-    """shown_chats from what session() read."""
+    """The places on screen now in Orca, in every group of the workspace shown (a split screen has more than one), from
+    what session() read, as a set of ("chat", chat id), ("room", room or thread id) and ("terminal", tab id): empty
+    when every tab on screen surely shows none of them (a file, a browser). None when that can't be known: the record
+    can't be read or has another shape, a group on screen has no tab, or a tab is of a kind not known."""
     if found is None:
         return None
     group_id, groups, tabs, layout = found[:4]
@@ -291,7 +279,7 @@ def room_of(chat, folder=None):
 
 
 def asker(chat="", tab="", folder=None):
-    """What shows the one that asked, as a set of places as shown_chats gives them: its chat and, for a member of a
+    """What shows the one that asked, as a set of places as screen_chats gives them: its chat and, for a member of a
     group room, the room's or the thread's tab (orchestration.db, read once); an agent in a terminal with no chat id,
     its terminal tab. NOT_KNOWN in it: the room couldn't be found, so the chat is never surely off screen. Empty when
     nothing in Orca shows it (an agent outside Orca)."""
@@ -345,7 +333,7 @@ def several_windows(db):
 def on_screen(places, folder=None):
     """Whether the one that asked is on screen now in the profile Orca uses, by the same rule the popup appears by:
     places is what shows it (asker). True when any group shows one of them, False when surely none does, None when
-    that can't be known. When the other groups can't be known (shown_chats gives None), the group in use showing one
+    that can't be known. When the other groups can't be known (screen_chats gives None), the group in use showing one
     is still True; not knowing is never False. A chat or a terminal that is a tab of the floating panel is not known.
     With more than one Orca window, not found is not known either (several_windows). One read of the record for all of
     it."""

@@ -305,7 +305,7 @@ class RecordTests(unittest.TestCase):
             exclusive.close()
 
     def test_on_screen_sees_every_group_and_does_not_guess(self):
-        """on_screen goes by the same rule as the popup appearing (shown_chats), in one read of the record."""
+        """on_screen goes by the same rule as the popup appearing (screen_chats), in one read of the record."""
         def shows(*active, in_use="group-1"):
             screen_record(self.folder, *active, in_use=in_use)
             return orca_tab.on_screen(CHAT_A, self.folder)
