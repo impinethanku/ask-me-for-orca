@@ -29,7 +29,7 @@ const PENDING = join(APP, 'orca-settings.pending.json')
 // that the local file has already stood in for that PENDING (see standIn).
 const STOOD_IN = join(APP, 'orca-settings.pending.stood-in')
 const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
-// Beside APP, not in it: what GitHub last said about new versions, and the version whose notice was closed.
+// Beside APP, not in it: what GitHub last said about new versions, and the newest version seen in the settings.
 const UPDATE = join(dirname(APP), 'update.json')
 const SEEN = join(dirname(APP), 'update-seen.txt')
 const POLL_MS = 2000
@@ -554,12 +554,14 @@ export default async function activate(orca) {
   const update = updates({ installed: JSON.parse(readFileSync(MANIFEST, 'utf8')).version, file: UPDATE })
   // What Orca's setting last read as, for when it cannot be read.
   let noticeOn = true
+  // Seen in this run, so the dot goes out even when SEEN cannot be written.
+  let seenNow = ''
   async function showUpdate() {
     const on = (noticeOn = (await orca.settings.get()).updateNotice !== false)
     // Off, GitHub is not asked; on again, it is asked right away, without holding up whoever called.
     if (await update.setOn(on)) void update.check().then(async () => { await showUpdate(); await publish() }).catch(() => {})
     const found = await update.current()
-    state.update = found && { ...found, seen: found.version === (await readPlain(SEEN).catch(() => '')) }
+    state.update = found && { ...found, seen: found.version === seenNow || found.version === (await readPlain(SEEN).catch(() => '')) }
   }
 
   let reading
@@ -919,8 +921,10 @@ export default async function activate(orca) {
     })
   }
   orca.panels.handle('seeUpdate', async ({ version }) => {
+    seenNow = String(version)
     await mkdir(dirname(SEEN), { recursive: true })
-    await writeWhole(SEEN, String(version))
+      .then(() => writeWhole(SEEN, seenNow))
+      .catch((error) => orca.log(`Ask Me: could not write ${SEEN}: ${error.message}`))
     await showUpdate().catch(() => {})
     await publish()
   })

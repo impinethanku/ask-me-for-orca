@@ -2667,7 +2667,7 @@ test('the new version notice goes off and on with its setting, and a version see
   await withLocalSettings()
   await writeFile(join(dir, 'update.json'), JSON.stringify({ checkedAt: Date.now(), tag: 'v99.0.0' }))
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', paused: false } })
-  const worker = await mountWorker(main, { host })
+  let worker = await mountWorker(main, { host })
   const state = async () => (await worker.request('state')) as any
   try {
     assert.equal((await state()).update.version, '99.0.0')
@@ -2682,9 +2682,18 @@ test('the new version notice goes off and on with its setting, and a version see
     await worker.request('seeUpdate', { version: '99.0.0' })
     assert.equal((await state()).update.seen, true)
     assert.equal((await state()).update.version, '99.0.0', 'still in the settings')
+    assert.equal(await readFile(join(dir, 'update-seen.txt'), 'utf8'), '99.0.0', 'kept for the next run')
+    // A new run, where the seen version cannot be written: the dot still goes out.
+    await worker.deactivate()
+    await rm(join(dir, 'update-seen.txt'))
+    await mkdir(join(dir, 'update-seen.txt'))
+    worker = await mountWorker(main, { host })
+    assert.equal((await state()).update.seen, false)
+    await worker.request('seeUpdate', { version: '99.0.0' })
+    assert.equal((await state()).update.seen, true)
   } finally {
     await rm(join(dir, 'update.json'), { force: true })
-    await rm(join(dir, 'update-seen.txt'), { force: true })
+    await rm(join(dir, 'update-seen.txt'), { recursive: true, force: true })
     await worker.deactivate()
   }
 })

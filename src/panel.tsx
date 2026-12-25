@@ -25,19 +25,24 @@ const busy = atom(false)
 const opencodeError = atom('')
 const result = atom<{ tone: 'success' | 'danger'; text: string; backup: string } | null>(null)
 
-/** The settings show a newer release first: one seen there gets no dot on the Settings button any more. */
-function see(s: State | null) {
-  if (read(form) && s?.update && !s.update.seen) void plugin.request('seeUpdate', { version: s.update.version })
+/** Orca keeps a panel running while the sidebar is collapsed or its window hidden, and says so here. */
+let visible: PanelContext['visible']
+
+/**
+ * The settings show a newer release first: one seen there gets no dot on the Settings button any more. Called while
+ * they are drawn, so that one which came while nobody could see the panel counts once it is seen again.
+ */
+function see(s: State) {
+  // A refusal leaves the dot, and the next drawing of the settings asks again.
+  if (s.update && !s.update.seen && read(visible)) void plugin.request('seeUpdate', { version: s.update.version }).catch(() => {})
 }
 
-function receive(s: State) {
-  set(state, s)
-  see(s)
-}
+const receive = (s: State) => set(state, s)
 
 const load = () => plugin.request('state').then(receive, (e) => set(failed, String(e.message ?? e)))
 
 export function setup(ctx: PanelContext): void {
+  visible = ctx.visible
   ctx.subscriptions.push(plugin.on('state', receive))
   void load()
 }
@@ -116,7 +121,6 @@ async function openForm() {
   set(asking, false)
   try {
     set(form, { ...(await plugin.request('form')), open: [], errors: {}, error: '' })
-    see(read(state))
   } catch (error) {
     set(result, { tone: 'danger', text: String((error as Error).message), backup: '' })
   }
@@ -341,6 +345,7 @@ export default function Panel() {
     const why = read(failed)
     return why ? <Callout tone="danger" title={t.problem}>{why}</Callout> : <Spinner label="Ask Me" labelHidden />
   }
+  if (read(form)) see(s)
   if (s.problem) return <Stack gap="md"><Box paddingX="sm"><NewVersion s={s} t={t} /></Box><Callout tone="danger" title={t.problem}>{s.problem}</Callout></Stack>
   if (read(form)) return <Box maxWidth={560} paddingX="sm" paddingY="md"><SettingsForm s={s} t={t} /></Box>
   const notOpened = read(openError)
