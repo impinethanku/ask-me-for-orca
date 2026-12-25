@@ -211,3 +211,21 @@ test("a check that fails does not leave a rejection behind", async (t) => {
   assert.equal(checks, 2);
   assert.equal(unhandled, 0);
 });
+
+test("turned off and on while the question is out, it is not asked a second time", { timeout: 5000 }, async () => {
+  const path = await file();
+  let asked = 0, answer!: () => void, out!: () => void;
+  const sent = new Promise<void>((done) => (out = done));
+  const fetch = (() => (asked++, out(), new Promise<Response>((done) => (answer = () => done(new Response('{"tag_name":"v1.1.0"}')))))) as unknown as typeof globalThis.fetch;
+  const u = updates({ installed: "1.0.0", file: path, fetch });
+  await u.setOn(true);
+  const first = u.check();
+  await sent;
+  await u.setOn(false);
+  await u.setOn(true);
+  answer();
+  await first;
+  await u.check();
+  assert.equal(asked, 1);
+  assert.equal((await u.current())?.version, "1.1.0");
+});
