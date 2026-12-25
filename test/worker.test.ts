@@ -31,6 +31,10 @@ const before = {
 }
 await writeFile(claude, JSON.stringify(before))
 
+// Never the real question about new versions in tests.
+const realFetch = globalThis.fetch
+globalThis.fetch = (input: any, init?: any) => (String(input).includes('api.github.com') ? Promise.resolve(new Response('', { status: 404 })) : realFetch(input, init))
+
 const main = await import('../worker/main.mjs')
 
 // What a test swaps out for its run is put back after it even when it fails, so that the next tests do not
@@ -2655,6 +2659,30 @@ test('a popup picked in a list from before the worker started is found in the hi
     assert.match(((await worker.request('chat', { id: '../ask-popup.local' })) as any).error, /out of date|오래돼/)
   } finally {
     for (const id of ids) await rm(join(history, `${id}.json`), { force: true })
+    await worker.deactivate()
+  }
+})
+
+test('the new version notice goes off and on with its setting, and a closed version stays closed', { ...windows, timeout: 60000 }, async () => {
+  await withLocalSettings()
+  await writeFile(join(dir, 'update.json'), JSON.stringify({ checkedAt: Date.now(), tag: 'v99.0.0' }))
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', paused: false } })
+  const worker = await mountWorker(main, { host })
+  const state = async () => (await worker.request('state')) as any
+  try {
+    assert.equal((await state()).update.version, '99.0.0')
+    const { values }: any = await worker.request('form')
+    assert.equal(values.updateNotice, true)
+    await worker.request('save', { ...values, updateNotice: false })
+    assert.equal(host.data().settings.updateNotice, false)
+    assert.equal((await state()).update, null)
+    await worker.request('save', { ...values, updateNotice: true })
+    assert.equal((await state()).update.version, '99.0.0')
+    await worker.request('closeUpdate', { version: '99.0.0' })
+    assert.equal((await state()).update, null)
+  } finally {
+    await rm(join(dir, 'update.json'), { force: true })
+    await rm(join(dir, 'update-closed.txt'), { force: true })
     await worker.deactivate()
   }
 })

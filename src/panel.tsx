@@ -1,5 +1,5 @@
 import {
-  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, Input, Link, List, ListItem, plugin, read, RelativeTime, Row,
+  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, host, IconButton, Input, Link, List, ListItem, plugin, read, RelativeTime, Row,
   Select, Separator, set, Spinner, Stack, Switch, Text, Textarea,
   type OrcaNode, type PanelContext
 } from 'orca'
@@ -192,6 +192,11 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
           <Text size="xs" muted>{v.orcaOtherChats ? t.orcaOtherChatsOn : t.orcaOtherChatsOff}</Text>
         </Stack>
         <Separator />
+        <Stack gap="xs">
+          <Switch label={t.updateNotice} checked={v.updateNotice !== false} onChange={(on) => put('updateNotice', on)} />
+          <Text size="xs" muted>{t.updateNoticeHelp}</Text>
+        </Stack>
+        <Separator />
       </Stack></Box>
       {group('skipGroup', <>
         <Field label={t.skipApps} description={t.appsHelp} error={f.errors.skipApps}>
@@ -301,6 +306,26 @@ function Connection({ s, t }: { s: State; t: T }) {
   )
 }
 
+/** A newer release, on top of whatever the panel shows. */
+function NewVersion({ s, t }: { s: State; t: T }) {
+  const update = s.update
+  if (!update) return null
+  return (
+    <Box paddingX="sm"><Stack gap="xs">
+      <Row align="start" gap="sm">
+        <Box grow><Text size="sm" weight="semibold">{t.newVersion(update.version)}</Text></Box>
+        <IconButton size="sm" variant="ghost" icon="close" label={t.closeNotice} onPress={() => plugin.request('closeUpdate', { version: update.version })} />
+      </Row>
+      <Text size="xs" muted>{t.updateHow}</Text>
+      <Row gap="sm" align="center" wrap>
+        <Button size="sm" variant="outline" onPress={() => host.call('shell.openExternal', { url: update.page })}>{t.openPage}</Button>
+        <Link href={update.url}>{t.whatsNew}</Link>
+      </Row>
+      <Separator />
+    </Stack></Box>
+  )
+}
+
 export default function Panel() {
   const s = read(state)
   const t = texts[s?.language ?? 'en']
@@ -308,12 +333,13 @@ export default function Panel() {
     const why = read(failed)
     return why ? <Callout tone="danger" title={t.problem}>{why}</Callout> : <Spinner label="Ask Me" labelHidden />
   }
-  if (s.problem) return <Callout tone="danger" title={t.problem}>{s.problem}</Callout>
-  if (read(form)) return <Box maxWidth={560} paddingX="sm" paddingY="md"><SettingsForm s={s} t={t} /></Box>
+  if (s.problem) return <Stack gap="md"><NewVersion s={s} t={t} /><Callout tone="danger" title={t.problem}>{s.problem}</Callout></Stack>
+  if (read(form)) return <Box maxWidth={560} paddingX="sm" paddingY="md"><Stack gap="md"><NewVersion s={s} t={t} /><SettingsForm s={s} t={t} /></Stack></Box>
   const notOpened = read(openError)
   return (
     <Box maxWidth={560} paddingX="sm" paddingY="md">
       <Stack gap="lg">
+        <NewVersion s={s} t={t} />
         <Box paddingX="sm"><Stack gap="lg">
           {s.warning ? <Callout tone="warning">{s.warning}</Callout> : null}
           {s.settingErrors.length ? <Callout tone="danger" title={t.settingsBad}>{s.settingErrors.join('\n')}</Callout> : null}

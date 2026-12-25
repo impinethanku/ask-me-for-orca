@@ -140,7 +140,7 @@ The popup and the panel come in English and Korean. The panel follows Orca's lig
 
 ## What stays on your computer
 
-On Windows, Ask Me downloads Microsoft's WebView2 files from NuGet once, the first time it runs. Apart from that it makes no network requests of its own. Your answers go to the agent that asked, and these files stay on your computer:
+On Windows, Ask Me downloads Microsoft's WebView2 files from NuGet once, the first time it runs. Apart from that, its one network request asks GitHub once a day whether a newer version is out, and sends nothing about you or your questions. You can turn it off in Settings. Your answers go to the agent that asked, and these files stay on your computer:
 
 | What | Where |
 | --- | --- |

@@ -72,6 +72,13 @@
         "default": ""
       },
       {
+        "key": "updateNotice",
+        "title": "New version notice",
+        "description": "Shows a line in the side panel when a newer version is out. Asks GitHub once a day.",
+        "type": "boolean",
+        "default": true
+      },
+      {
         "key": "paused",
         "title": "Pause popups",
         "description": "No popup opens while this is on. Answer in Orca as usual.",

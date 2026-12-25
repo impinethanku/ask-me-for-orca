@@ -1,4 +1,11 @@
 const en = {
+  newVersion: (v: string) => `New version ${v}`,
+  updateHow: 'Update it in Settings → Plugins.',
+  whatsNew: 'What’s new',
+  openPage: 'Open plugin page',
+  closeNotice: 'Dismiss the notice for this version',
+  updateNotice: 'New version notice',
+  updateNoticeHelp: 'Asks GitHub once a day whether a newer version is out.',
   history: 'Recent popups',
   noneHelp: 'Questions that opened a popup are listed here. Click one to go to its chat.',
   chatFailed: 'The chat could not be opened',
@@ -59,6 +66,13 @@ const en = {
 }
 
 const ko: typeof en = {
+  newVersion: (v) => `새 버전 ${v}`,
+  updateHow: '업데이트는 설정 → 플러그인에서 합니다.',
+  whatsNew: '바뀐 점',
+  openPage: '플러그인 페이지 열기',
+  closeNotice: '이 버전 알림 닫기',
+  updateNotice: '새 버전 알림',
+  updateNoticeHelp: '하루에 한 번 GitHub에서 새 버전을 확인합니다.',
   history: '최근 팝업',
   noneHelp: '팝업으로 뜬 질문이 이곳에 표시됩니다. 누르면 그 대화가 열립니다.',
   chatFailed: '대화를 열지 못했습니다',
