@@ -64,7 +64,7 @@ const en = {
   problem: 'Ask Me could not start'
 }
 
-const ko: typeof en = {
+const korean: typeof en = {
   newVersion: (v) => `새 버전 ${v}`,
   whatsNew: '바뀐 점',
   openPage: '업데이트',
@@ -89,7 +89,7 @@ const ko: typeof en = {
   otherGroup: '기타',
   seconds: '초',
   skipApps: '팝업을 띄우지 않을 앱',
-  orcaOtherChats: 'Orca 사용 중에도 다른 채팅 질\u2060문 띄우기', // No line break inside the word in a narrow panel.
+  orcaOtherChats: 'Orca 사용 중에도 다른 채팅 질문 띄우기',
   orcaOtherChatsOn: '화면에 보이는 채팅의 질문은 띄우지 않습니다.',
   orcaOtherChatsOff: 'Orca 사용 중에는 질문을 띄우지 않습니다.',
   appsHelp: '한 줄에 하나씩. Orca는 위에서 정합니다.',
@@ -129,5 +129,14 @@ const ko: typeof en = {
   settingsBad: '적용되지 않은 설정이 있습니다',
   problem: 'Ask Me를 시작하지 못했습니다'
 }
+
+/**
+ * Chromium breaks Korean between any two syllables, and a components panel takes no CSS to stop it, so a word joiner
+ * holds each word together: lines break at the spaces only.
+ */
+const keepWords = (text: string) => text.replace(/(?<=\S)(?=[가-힣])|(?<=[가-힣])(?=\S)/g, '\u2060')
+const ko = Object.fromEntries(Object.entries(korean).map(([key, value]) => [key, typeof value === 'function'
+  ? (...args: unknown[]) => keepWords((value as (...a: unknown[]) => string)(...args))
+  : keepWords(value)])) as typeof en
 
 export const texts = { en, ko }

@@ -295,7 +295,7 @@ function Connection({ s, t }: { s: State; t: T }) {
   }
   return (
     <Stack gap="sm">
-      <Row gap="xs" align="center">
+      <Row gap="xs" align="center" wrap>
         <Heading level={2}>{t.connection}</Heading>
         <Badge tone="warning">{hooks.count ? t.partly(hooks.count, hooks.total) : t.notConnected}</Badge>
       </Row>
@@ -322,16 +322,25 @@ function Connection({ s, t }: { s: State; t: T }) {
   )
 }
 
-/** A newer release: its name, notes and button kept close together, and a line under them. */
+/** A newer release: its name and notes, its button at the right end, and a line under them. */
 function NewVersion({ s, t }: { s: State; t: T }) {
   const update = s.update
   if (!update) return null
   return (
     <Stack gap="md">
       <Row gap="sm" align="center" wrap>
-        <Text size="sm" weight="semibold">{t.newVersion(update.version)}</Text>
-        <Link href={update.url}>{t.whatsNew}</Link>
-        <Button size="sm" variant="outline" onPress={() => host.call('shell.openExternal', { url: update.page })}>{t.openPage}</Button>
+        <Box grow>
+          <Row gap="sm" align="center" wrap>
+            <Text size="sm" weight="semibold">{t.newVersion(update.version)}</Text>
+            <Link href={update.url}>{t.whatsNew}</Link>
+          </Row>
+        </Box>
+        {/* It grows too, so that the button stays at the right end when it takes a line of its own. */}
+        <Box grow>
+          <Row justify="end">
+            <Button size="sm" variant="outline" onPress={() => host.call('shell.openExternal', { url: update.page })}>{t.openPage}</Button>
+          </Row>
+        </Box>
       </Row>
       <Separator />
     </Stack>

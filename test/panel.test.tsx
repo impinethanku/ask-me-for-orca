@@ -46,3 +46,23 @@ test('a release that comes while the settings are open and hidden waits to be se
   await drawn.setVisible(true)
   assert.deepEqual(seen.at(-1), { version: '99.0.0' })
 })
+
+test('a refused "seen" leaves the dot, raises no error, and the next drawing asks again', async () => {
+  let asked = 0
+  const unhandled: unknown[] = []
+  const hear = (reason: unknown) => { unhandled.push(reason) }
+  const on = (globalThis as any).process
+  on.on('unhandledRejection', hear)
+  const drawn = await mount(panel, { host: mockHost({ requests: {
+    state: () => ({ ...base, update }),
+    form: () => ({ values: values as unknown as Settings, apps: [], exe: '' }),
+    seeUpdate: () => { asked++; throw new Error('refused') }
+  } }) })
+  await drawn.press({ type: 'Button', text: 'Settings' })
+  await drawn.post('state', { ...base, update })
+  await new Promise((done) => setTimeout(done, 20))
+  on.off('unhandledRejection', hear)
+  assert.ok(asked >= 2)
+  assert.deepEqual(unhandled, [])
+  assert.deepEqual(drawn.errors, [])
+})

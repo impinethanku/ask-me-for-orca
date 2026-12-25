@@ -1,13 +1,16 @@
 /**
- * Asks GitHub whether a newer release of this plugin is out, at most once a day. Only the version number is taken from
- * the answer, and nothing about the person or the computer is sent with the question.
+ * Asks GitHub whether Orca's marketplace has a newer release of this plugin, at most once a day. The marketplace tags
+ * each release it takes in its mirror of the plugins, so those tag names are what is asked for, and only the version
+ * numbers are taken from the answer. Nothing about the person or the computer is sent with the question.
  */
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 const REPO = "impinethanku/ask-me-for-orca";
-export const LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
+const TAGS = `refs/tags/${REPO}/`;
+/** Every tag of this plugin in the marketplace's mirror. The tag is made shortly before the catalog lists the release. */
+export const LISTED = `https://api.github.com/repos/stablyai/orca-community-mirror/git/matching-${TAGS}`;
 /** Orca's install link (docs: plugin-catalog, Install links) by way of orca.dev, as a panel can open only web pages. */
 const CATALOG = "community";
 export const PLUGIN_PAGE = `https://orca.dev/plugins/impinethanku.ask-popup?catalog=${CATALOG}`;
@@ -25,6 +28,21 @@ export function newer(candidate, installed) {
 
 /** The file's text; "" for anything that is not a plain file, so a link is not followed and a pipe not waited on. */
 export const readPlain = async (file) => ((await lstat(file)).isFile() ? readFile(file, "utf8") : "");
+
+/**
+ * The highest release among the mirror's tags, as "v1.2.3", or "" when there is none. Only `<repo>/1.2.3` counts:
+ * not a pre-release, nor the older names that have one more part.
+ */
+function highest(refs) {
+  let best = "";
+  for (const item of Array.isArray(refs) ? refs : []) {
+    const ref = item?.ref;
+    if (typeof ref !== "string" || !ref.startsWith(TAGS)) continue;
+    const name = ref.slice(TAGS.length);
+    if (/^\d/.test(name) && VERSION.test(name) && (!best || newer(name, best))) best = name;
+  }
+  return best && `v${best}`;
+}
 
 /**
  * `file` keeps when GitHub was last asked and what it said, so restarts do not ask again. A failed, offline or
@@ -74,11 +92,11 @@ export function updates({ installed, file, fetch = globalThis.fetch, now = Date.
     await save();
     if (!on) return; // turned off while saving
     try {
-      const answer = await fetch(LATEST, { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(10_000) });
+      const answer = await fetch(LISTED, { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(10_000) });
       if (!answer.ok) return;
-      const release = await answer.json();
-      if (release.prerelease || release.draft || typeof release.tag_name !== "string" || !VERSION.test(release.tag_name)) return;
-      tag = release.tag_name;
+      const listed = highest(await answer.json());
+      if (!listed) return; // an empty or odd answer keeps what was known
+      tag = listed;
       await save();
     } catch {
       // offline, timed out or not JSON: nothing is said

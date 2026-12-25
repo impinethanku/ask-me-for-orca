@@ -4,7 +4,7 @@ import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { keepChecking, LATEST, newer, updates } from "../worker/update.mjs";
+import { keepChecking, LISTED, newer, updates } from "../worker/update.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
 const folders: string[] = [];
@@ -13,6 +13,8 @@ const file = async () => {
   folders.push(await mkdtemp(join(tmpdir(), "update-test-")));
   return join(folders.at(-1)!, "sub", "update.json");
 };
+const tags = (...versions: string[]) => versions.map((v) => ({ ref: `refs/tags/impinethanku/ask-me-for-orca/${v}` }));
+
 const answers = (body: unknown, status = 200) => {
   const asked: [string, RequestInit | undefined][] = [];
   const fetch = (async (url: string, init?: RequestInit) => {
@@ -32,7 +34,7 @@ test("versions are compared as numbers", () => {
 
 test("a newer release is told with its page, and GitHub is asked once a day with nothing about the person", async () => {
   const path = await file();
-  const { asked, fetch } = answers({ tag_name: "v1.10.0", html_url: "https://example.com/not-used", body: "text" });
+  const { asked, fetch } = answers(tags("1.9.0", "1.10.0", "1.2.0"));
   let time = 1_000_000_000_000;
   const u = updates({ installed: "1.9.0", file: path, fetch, now: () => time });
   assert.equal(await u.current(), null);
@@ -41,7 +43,7 @@ test("a newer release is told with its page, and GitHub is asked once a day with
   await u.check();
   assert.deepEqual(await u.current(), { version: "1.10.0", url: "https://github.com/impinethanku/ask-me-for-orca/releases/tag/v1.10.0", page: "https://orca.dev/plugins/impinethanku.ask-popup?catalog=community" });
   assert.equal(asked.length, 1);
-  assert.equal(asked[0]![0], LATEST);
+  assert.equal(asked[0]![0], LISTED);
   assert.deepEqual(asked[0]![1]!.headers, { accept: "application/vnd.github+json" });
   assert.equal(asked[0]![1]!.body, undefined);
   // a restart reads what was saved and does not ask again
@@ -63,15 +65,14 @@ test("no newer release, a failure, a rate limit and an odd answer say nothing", 
   const offline = (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof globalThis.fetch;
   const cases: typeof globalThis.fetch[] = [
     offline,
-    answers({ tag_name: "v1.9.0" }).fetch,
-    answers({ tag_name: "v1.8.0" }).fetch,
-    answers({ tag_name: "v2.0.0", prerelease: true }).fetch,
-    answers({ tag_name: "v2.0.0", draft: true }).fetch,
-    answers({ tag_name: "v2.0.0-rc.1" }).fetch,
-    answers({ tag_name: "v2.0.0<img src=x>" }).fetch,
-    answers({ tag_name: 3 }).fetch,
+    answers(tags("1.9.0")).fetch,
+    answers(tags("1.8.0", "1.9.0")).fetch,
+    answers([]).fetch,
+    answers(tags("2.0.0-rc.1", "v2.0.0", "2.0.0<img src=x>", "nested/2.0.0")).fetch,
+    answers([{ ref: "refs/tags/someone/else/9.0.0" }, { ref: 3 }, {}, null, "2.0.0"]).fetch,
+    answers({ ref: `refs/tags/impinethanku/ask-me-for-orca/2.0.0` }).fetch,
     answers({ message: "API rate limit exceeded" }, 403).fetch,
-    answers({ tag_name: "v2.0.0" }, 429).fetch,
+    answers(tags("2.0.0"), 429).fetch,
     answers("<html>").fetch,
     answers("null").fetch,
   ];
@@ -86,7 +87,7 @@ test("no newer release, a failure, a rate limit and an odd answer say nothing", 
 test("a failed question keeps what was known and waits a day too; a broken file is asked over", async () => {
   const path = await file();
   let time = 1_000_000_000_000;
-  const first = updates({ installed: "1.0.0", file: path, fetch: answers({ tag_name: "v1.1.0" }).fetch, now: () => time });
+  const first = updates({ installed: "1.0.0", file: path, fetch: answers(tags("1.1.0")).fetch, now: () => time });
   await first.setOn(true);
   await first.check();
   time += DAY;
@@ -99,7 +100,7 @@ test("a failed question keeps what was known and waits a day too; a broken file 
   assert.equal(bad.asked.length, 1);
   assert.equal(JSON.parse(await readFile(path, "utf8")).checkedAt, time);
   await writeFile(path, "not json");
-  const fresh = answers({ tag_name: "v1.2.0" });
+  const fresh = answers(tags("1.2.0"));
   const third = updates({ installed: "1.0.0", file: path, fetch: fresh.fetch, now: () => time });
   await third.setOn(true);
   await third.check();
@@ -122,7 +123,7 @@ test("the first check waits, then it repeats, and stopping ends it", async (t) =
 
 test("turned off, nothing is asked or told, across restarts; turned on again, it asks right away", async () => {
   const path = await file();
-  const { asked, fetch } = answers({ tag_name: "v1.1.0" });
+  const { asked, fetch } = answers(tags("1.1.0"));
   const first = updates({ installed: "1.0.0", file: path, fetch });
   assert.equal(await first.setOn(true), false); // the start's own timer asks
   await first.check();
@@ -143,7 +144,7 @@ test("turned off, nothing is asked or told, across restarts; turned on again, it
 
 test("nothing is asked before this run is told the notice is on; a check that came too early is made up", async () => {
   const path = await file();
-  const { asked, fetch } = answers({ tag_name: "v9.0.0" });
+  const { asked, fetch } = answers(tags("9.0.0"));
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, '{"checkedAt":1,"tag":"","off":tr'); // turned off, then cut off while writing
   const broken = updates({ installed: "1.0.0", file: path, fetch });
@@ -160,7 +161,7 @@ test("nothing is asked before this run is told the notice is on; a check that ca
 });
 
 test("turned off while the time of the question is being saved, nothing is sent", async () => {
-  const { asked, fetch } = answers({ tag_name: "v9.0.0" });
+  const { asked, fetch } = answers(tags("9.0.0"));
   let off: Promise<unknown> | undefined;
   const u = updates({ installed: "1.0.0", file: await file(), fetch, now: () => ((off ??= u.setOn(false)), Date.now()) });
   await u.setOn(true);
@@ -174,7 +175,7 @@ test("a link in the saved file's place is replaced, not written through", async 
   await mkdir(dirname(path), { recursive: true });
   await writeFile(target, "keep");
   await link(target, path);
-  const u = updates({ installed: "1.0.0", file: path, fetch: answers({ tag_name: "v1.1.0" }).fetch });
+  const u = updates({ installed: "1.0.0", file: path, fetch: answers(tags("1.1.0")).fetch });
   await u.setOn(true);
   await u.check();
   assert.equal(await readFile(target, "utf8"), "keep");
@@ -216,7 +217,7 @@ test("turned off and on while the question is out, it is not asked a second time
   const path = await file();
   let asked = 0, answer!: () => void, out!: () => void;
   const sent = new Promise<void>((done) => (out = done));
-  const fetch = (() => (asked++, out(), new Promise<Response>((done) => (answer = () => done(new Response('{"tag_name":"v1.1.0"}')))))) as unknown as typeof globalThis.fetch;
+  const fetch = (() => (asked++, out(), new Promise<Response>((done) => (answer = () => done(new Response(JSON.stringify(tags("1.1.0")))))))) as unknown as typeof globalThis.fetch;
   const u = updates({ installed: "1.0.0", file: path, fetch });
   await u.setOn(true);
   const first = u.check();
@@ -228,4 +229,16 @@ test("turned off and on while the question is out, it is not asked a second time
   await u.check();
   assert.equal(asked, 1);
   assert.equal((await u.current())?.version, "1.1.0");
+});
+
+test("an empty or odd answer a day later keeps the release that was known", async () => {
+  const path = await file();
+  let time = 1_000_000_000_000;
+  for (const body of [tags("1.1.0"), [], {}, "<html>"]) {
+    const u = updates({ installed: "1.0.0", file: path, fetch: answers(body).fetch, now: () => time });
+    await u.setOn(true);
+    await u.check();
+    assert.equal((await u.current())?.version, "1.1.0");
+    time += DAY;
+  }
 });
