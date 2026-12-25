@@ -75,7 +75,7 @@
       {
         "key": "updateNotice",
         "title": "New version notice",
-        "description": "Shows a line in the side panel when a newer version is out. Asks GitHub once a day.",
+        "description": "Puts a dot on the side panel\u2019s Settings button when a newer version is out. Asks GitHub once a day.",
         "type": "boolean",
         "default": true
       },

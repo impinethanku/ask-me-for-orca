@@ -2663,7 +2663,7 @@ test('a popup picked in a list from before the worker started is found in the hi
   }
 })
 
-test('the new version notice goes off and on with its setting, and a closed version stays closed', { ...windows, timeout: 60000 }, async () => {
+test('the new version notice goes off and on with its setting, and a version seen in the settings is marked so', { ...windows, timeout: 60000 }, async () => {
   await withLocalSettings()
   await writeFile(join(dir, 'update.json'), JSON.stringify({ checkedAt: Date.now(), tag: 'v99.0.0' }))
   const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', paused: false } })
@@ -2678,11 +2678,13 @@ test('the new version notice goes off and on with its setting, and a closed vers
     assert.equal((await state()).update, null)
     await worker.request('save', { ...values, updateNotice: true })
     assert.equal((await state()).update.version, '99.0.0')
-    await worker.request('closeUpdate', { version: '99.0.0' })
-    assert.equal((await state()).update, null)
+    assert.equal((await state()).update.seen, false)
+    await worker.request('seeUpdate', { version: '99.0.0' })
+    assert.equal((await state()).update.seen, true)
+    assert.equal((await state()).update.version, '99.0.0', 'still in the settings')
   } finally {
     await rm(join(dir, 'update.json'), { force: true })
-    await rm(join(dir, 'update-closed.txt'), { force: true })
+    await rm(join(dir, 'update-seen.txt'), { force: true })
     await worker.deactivate()
   }
 })

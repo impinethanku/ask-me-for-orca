@@ -31,7 +31,7 @@ const STOOD_IN = join(APP, 'orca-settings.pending.stood-in')
 const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
 // Beside APP, not in it: what GitHub last said about new versions, and the version whose notice was closed.
 const UPDATE = join(dirname(APP), 'update.json')
-const CLOSED = join(dirname(APP), 'update-closed.txt')
+const SEEN = join(dirname(APP), 'update-seen.txt')
 const POLL_MS = 2000
 const BEAT_MS = 5000 // How often the hooks hear that the plugin is on (see lifecycle.py).
 const ASK_MS = 1000 // How often Orca's record of the chats is asked for waiting questions (well under 1 ms each).
@@ -559,8 +559,7 @@ export default async function activate(orca) {
     // Off, GitHub is not asked; on again, it is asked right away, without holding up whoever called.
     if (await update.setOn(on)) void update.check().then(async () => { await showUpdate(); await publish() }).catch(() => {})
     const found = await update.current()
-    const closed = found && (await readPlain(CLOSED).catch(() => ''))
-    state.update = found && found.version !== closed ? found : null
+    state.update = found && { ...found, seen: found.version === (await readPlain(SEEN).catch(() => '')) }
   }
 
   let reading
@@ -919,9 +918,9 @@ export default async function activate(orca) {
       return { error: TEXT[state.language].stale }
     })
   }
-  orca.panels.handle('closeUpdate', async ({ version }) => {
-    await mkdir(dirname(CLOSED), { recursive: true })
-    await writeWhole(CLOSED, String(version))
+  orca.panels.handle('seeUpdate', async ({ version }) => {
+    await mkdir(dirname(SEEN), { recursive: true })
+    await writeWhole(SEEN, String(version))
     await showUpdate().catch(() => {})
     await publish()
   })

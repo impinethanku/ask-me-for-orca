@@ -1,9 +1,7 @@
 const en = {
   newVersion: (v: string) => `New version ${v}`,
-  updateHow: 'Also in Settings\u00a0→\u00a0Plugins.',
   whatsNew: 'What’s new',
   openPage: 'Update',
-  closeNotice: 'Dismiss the notice for this version',
   updateNotice: 'New version notice',
   updateNoticeHelp: 'Asks GitHub once a day whether a newer version is out.',
   history: 'Recent popups',
@@ -13,6 +11,7 @@ const en = {
   openDraft: 'Open unsent answer',
   draftFailed: 'The unsent answer could not be opened',
   settings: 'Settings',
+  settingsUpdate: (v: string) => `Settings, new version ${v} available`,
   save: 'Save',
   saveFailed: 'Not saved',
   language: 'Language',
@@ -67,10 +66,8 @@ const en = {
 
 const ko: typeof en = {
   newVersion: (v) => `새 버전 ${v}`,
-  updateHow: '설정\u00a0→\u00a0플러그인에서도 됩니다.',
   whatsNew: '바뀐 점',
   openPage: '업데이트',
-  closeNotice: '이 버전 알림 닫기',
   updateNotice: '새 버전 알림',
   updateNoticeHelp: '하루에 한 번 GitHub에서 새 버전을 확인합니다.',
   history: '최근 팝업',
@@ -80,6 +77,7 @@ const ko: typeof en = {
   openDraft: '쓰던 답 열기',
   draftFailed: '쓰던 답을 열지 못했습니다',
   settings: '설정',
+  settingsUpdate: (v) => `설정, 새 버전 ${v} 있음`,
   save: '저장',
   saveFailed: '저장하지 못했습니다',
   language: '언어',

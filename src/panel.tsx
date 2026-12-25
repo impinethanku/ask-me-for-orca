@@ -1,5 +1,5 @@
 import {
-  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, host, IconButton, Input, Link, List, ListItem, plugin, read, RelativeTime, Row,
+  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, host, Image, Input, Link, List, ListItem, plugin, read, RelativeTime, Row,
   Select, Separator, set, Spinner, Stack, Switch, Text, Textarea,
   type OrcaNode, type PanelContext
 } from 'orca'
@@ -25,10 +25,20 @@ const busy = atom(false)
 const opencodeError = atom('')
 const result = atom<{ tone: 'success' | 'danger'; text: string; backup: string } | null>(null)
 
-const load = () => plugin.request('state').then((s) => set(state, s), (e) => set(failed, String(e.message ?? e)))
+/** The settings show a newer release first: one seen there gets no dot on the Settings button any more. */
+function see(s: State | null) {
+  if (read(form) && s?.update && !s.update.seen) void plugin.request('seeUpdate', { version: s.update.version })
+}
+
+function receive(s: State) {
+  set(state, s)
+  see(s)
+}
+
+const load = () => plugin.request('state').then(receive, (e) => set(failed, String(e.message ?? e)))
 
 export function setup(ctx: PanelContext): void {
-  ctx.subscriptions.push(plugin.on('state', (s) => set(state, s)))
+  ctx.subscriptions.push(plugin.on('state', receive))
   void load()
 }
 
@@ -106,6 +116,7 @@ async function openForm() {
   set(asking, false)
   try {
     set(form, { ...(await plugin.request('form')), open: [], errors: {}, error: '' })
+    see(read(state))
   } catch (error) {
     set(result, { tone: 'danger', text: String((error as Error).message), backup: '' })
   }
@@ -172,6 +183,7 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
     <Stack gap="md">
       <Box paddingX="sm"><Stack gap="md">
         <Heading level={1}>{t.settings}</Heading>
+        <NewVersion s={s} t={t} />
         <Field label={t.language}>
           <Select label={t.language} labelHidden value={v.language} onChange={(x) => put('language', x)}
             options={[{ value: 'en', label: 'English' }, { value: 'ko', label: '한국어' }]} />
@@ -306,23 +318,19 @@ function Connection({ s, t }: { s: State; t: T }) {
   )
 }
 
-/** A newer release, on top of whatever the panel shows. */
+/** A newer release: its name, notes and button kept close together, and a line under them. */
 function NewVersion({ s, t }: { s: State; t: T }) {
   const update = s.update
   if (!update) return null
   return (
-    <Box paddingX="sm"><Stack gap="xs">
-      <Row align="start" gap="sm">
-        <Box grow><Text size="sm" weight="semibold">{t.newVersion(update.version)}</Text></Box>
-        <IconButton size="sm" variant="ghost" icon="close" label={t.closeNotice} onPress={() => plugin.request('closeUpdate', { version: update.version })} />
-      </Row>
-      <Text size="xs" muted>{t.updateHow}</Text>
-      <Row gap="sm" align="center" wrap>
-        <Button size="sm" variant="outline" onPress={() => host.call('shell.openExternal', { url: update.page })}>{t.openPage}</Button>
+    <Stack gap="md">
+      <Row gap="md" align="center" wrap>
+        <Text size="sm" weight="semibold">{t.newVersion(update.version)}</Text>
         <Link href={update.url}>{t.whatsNew}</Link>
+        <Button size="sm" variant="outline" onPress={() => host.call('shell.openExternal', { url: update.page })}>{t.openPage}</Button>
       </Row>
       <Separator />
-    </Stack></Box>
+    </Stack>
   )
 }
 
@@ -333,13 +341,12 @@ export default function Panel() {
     const why = read(failed)
     return why ? <Callout tone="danger" title={t.problem}>{why}</Callout> : <Spinner label="Ask Me" labelHidden />
   }
-  if (s.problem) return <Stack gap="md"><NewVersion s={s} t={t} /><Callout tone="danger" title={t.problem}>{s.problem}</Callout></Stack>
-  if (read(form)) return <Box maxWidth={560} paddingX="sm" paddingY="md"><Stack gap="md"><NewVersion s={s} t={t} /><SettingsForm s={s} t={t} /></Stack></Box>
+  if (s.problem) return <Stack gap="md"><Box paddingX="sm"><NewVersion s={s} t={t} /></Box><Callout tone="danger" title={t.problem}>{s.problem}</Callout></Stack>
+  if (read(form)) return <Box maxWidth={560} paddingX="sm" paddingY="md"><SettingsForm s={s} t={t} /></Box>
   const notOpened = read(openError)
   return (
     <Box maxWidth={560} paddingX="sm" paddingY="md">
       <Stack gap="lg">
-        <NewVersion s={s} t={t} />
         <Box paddingX="sm"><Stack gap="lg">
           {s.warning ? <Callout tone="warning">{s.warning}</Callout> : null}
           {s.settingErrors.length ? <Callout tone="danger" title={t.settingsBad}>{s.settingErrors.join('\n')}</Callout> : null}
@@ -347,7 +354,11 @@ export default function Panel() {
           {/* One wrapping row of siblings: nested rows could overflow, and a right-aligned overflow is cut off on the left. */}
           <Row align="center" gap="sm" wrap>
             <Box grow><Heading level={2}>{t.history}</Heading></Box>
-            <Button size="sm" variant="ghost" onPress={openForm}>{t.settings}</Button>
+            {/* The only mark of a newer release outside the settings. It stands in the free space before the button, which stays put. */}
+            <Row gap="none" align="start">
+              {s.update && !s.update.seen ? <Image size="xs" src="media/update-dot.png" alt={t.settingsUpdate(s.update.version)} /> : null}
+              <Button size="sm" variant="ghost" tooltip={s.update && !s.update.seen ? t.settingsUpdate(s.update.version) : undefined} onPress={openForm}>{t.settings}</Button>
+            </Row>
             <Box shrink={false}><Switch label={s.paused ? t.off : t.on} checked={!s.paused} onChange={(on) => pause(!on)} /></Box>
             <Button size="sm" variant="ghost" tooltip={t.previewHelp} onPress={() => plugin.request('preview')}>{t.preview}</Button>
           </Row>

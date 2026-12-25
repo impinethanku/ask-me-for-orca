@@ -145,7 +145,7 @@ On Windows, Ask Me downloads Microsoft's WebView2 files from NuGet once, the fir
 | What | Where |
 | --- | --- |
 | Your last 20 popups, with the first 200 characters of each question | `~/.ask-popup-orca` |
-| What GitHub last said about new versions, and the version whose notice you closed | `~/.ask-popup-orca` (`update.json`, `update-closed.txt`) |
+| What GitHub last said about new versions, and the version you last saw in Settings | `~/.ask-popup-orca` (`update.json`, `update-seen.txt`) |
 | Unsent answers, including replies saved when the question was already answered in the chat | Text files in the same folder as pasted images. The panel opens them. |
 | Images you pasted | `~/.claude/ask_popup_attachments`, or the folder you set |
 
