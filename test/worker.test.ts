@@ -31,6 +31,10 @@ const before = {
 }
 await writeFile(claude, JSON.stringify(before))
 
+// Never the real question about new versions in tests.
+const realFetch = globalThis.fetch
+globalThis.fetch = (input: any, init?: any) => (String(input).includes('api.github.com') ? Promise.resolve(new Response('', { status: 404 })) : realFetch(input, init))
+
 const main = await import('../worker/main.mjs')
 
 // What a test swaps out for its run is put back after it even when it fails, so that the next tests do not
@@ -2655,6 +2659,82 @@ test('a popup picked in a list from before the worker started is found in the hi
     assert.match(((await worker.request('chat', { id: '../ask-popup.local' })) as any).error, /out of date|오래돼/)
   } finally {
     for (const id of ids) await rm(join(history, `${id}.json`), { force: true })
+    await worker.deactivate()
+  }
+})
+
+test('the new version notice goes off and on with its setting, and a version seen in the settings is marked so', { ...windows, timeout: 60000 }, async () => {
+  await withLocalSettings()
+  await writeFile(join(dir, 'update.json'), JSON.stringify({ checkedAt: Date.now(), tag: 'v99.0.0' }))
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language: 'en', paused: false } })
+  let worker = await mountWorker(main, { host })
+  const state = async () => (await worker.request('state')) as any
+  try {
+    assert.equal((await state()).update.version, '99.0.0')
+    const { values }: any = await worker.request('form')
+    assert.equal(values.updateNotice, true)
+    await worker.request('save', { ...values, updateNotice: false })
+    assert.equal(host.data().settings.updateNotice, false)
+    assert.equal((await state()).update, null)
+    await worker.request('save', { ...values, updateNotice: true })
+    assert.equal((await state()).update.version, '99.0.0')
+    assert.equal((await state()).update.seen, false)
+    await worker.request('seeUpdate', { version: '99.0.0' })
+    assert.equal((await state()).update.seen, true)
+    assert.equal((await state()).update.version, '99.0.0', 'still in the settings')
+    assert.equal(await readFile(join(dir, 'update-seen.txt'), 'utf8'), '99.0.0', 'kept for the next run')
+    // A new run, where the seen version cannot be written: the dot still goes out.
+    await worker.deactivate()
+    await rm(join(dir, 'update-seen.txt'))
+    await mkdir(join(dir, 'update-seen.txt'))
+    worker = await mountWorker(main, { host })
+    assert.equal((await state()).update.seen, false)
+    await worker.request('seeUpdate', { version: '99.0.0' })
+    assert.equal((await state()).update.seen, true)
+  } finally {
+    await rm(join(dir, 'update.json'), { force: true })
+    await rm(join(dir, 'update-seen.txt'), { recursive: true, force: true })
+    await worker.deactivate()
+  }
+})
+
+test('the new version notice is asked after the start and told to the panel; an unreadable setting stops nothing', { timeout: 60000 }, async () => {
+  await rm(join(dir, 'update.json'), { force: true })
+  let asked = 0, broken = false, off = false
+  const fetch = globalThis.fetch, realTimeout = globalThis.setTimeout, checks: (() => void)[] = []
+  globalThis.fetch = (input: any, init?: any) => String(input).includes('api.github.com') ? (asked++, Promise.resolve(new Response('{"statusVersion":1,"repos":{"impinethanku/ask-me-for-orca":{"state":"listed","ref":"refs/tags/impinethanku/ask-me-for-orca/99.0.0"}}}'))) : fetch(input, init)
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: any[]) => {
+    if (ms === 30_000) checks.push(run)
+    return realTimeout(run, ms, ...rest)
+  }) as typeof setTimeout
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  const worker = await mountWorker(withSettings((settings) => ({
+    get: async (...args: any[]) => {
+      if (broken) throw new Error('made up for the test')
+      const found = await settings.get(...args)
+      return off ? { ...found, updateNotice: false } : found
+    }
+  })), { host })
+  const state = async () => (await worker.request('state')) as any
+  try {
+    assert.equal((await state()).update, null)
+    assert.equal(asked, 0)
+    assert.equal(checks.length, 1)
+    broken = true
+    checks[0]!() // A rejection nobody catches would fail the test.
+    await sleep(200)
+    assert.equal((await state()).update, null)
+    assert.equal(((await worker.request('form')) as any).values.updateNotice, true)
+    broken = false
+    checks[0]!()
+    await until(async () => (await state()).update?.version === '99.0.0')
+    assert.equal(asked, 1)
+    off = true
+    assert.equal((await state()).update, null)
+  } finally {
+    globalThis.fetch = fetch
+    globalThis.setTimeout = realTimeout
+    await rm(join(dir, 'update.json'), { force: true })
     await worker.deactivate()
   }
 })

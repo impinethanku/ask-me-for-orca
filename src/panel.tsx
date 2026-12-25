@@ -1,5 +1,5 @@
 import {
-  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, Input, Link, List, ListItem, plugin, read, RelativeTime, Row,
+  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, host, Image, Input, Link, List, Markdown, ListItem, plugin, read, RelativeTime, Row,
   Select, Separator, set, Spinner, Stack, Switch, Text, Textarea,
   type OrcaNode, type PanelContext
 } from 'orca'
@@ -25,10 +25,25 @@ const busy = atom(false)
 const opencodeError = atom('')
 const result = atom<{ tone: 'success' | 'danger'; text: string; backup: string } | null>(null)
 
-const load = () => plugin.request('state').then((s) => set(state, s), (e) => set(failed, String(e.message ?? e)))
+/** Orca keeps a panel running while the sidebar is collapsed or its window hidden, and says so here. */
+let visible: PanelContext['visible']
+
+/**
+ * The settings show a newer release first: one seen there gets no dot on the Settings button any more. Called while
+ * they are drawn, so that one which came while nobody could see the panel counts once it is seen again.
+ */
+function see(s: State) {
+  // A refusal leaves the dot, and the next drawing of the settings asks again.
+  if (s.update && !s.update.seen && read(visible)) void plugin.request('seeUpdate', { version: s.update.version }).catch(() => {})
+}
+
+const receive = (s: State) => set(state, s)
+
+const load = () => plugin.request('state').then(receive, (e) => set(failed, String(e.message ?? e)))
 
 export function setup(ctx: PanelContext): void {
-  ctx.subscriptions.push(plugin.on('state', (s) => set(state, s)))
+  visible = ctx.visible
+  ctx.subscriptions.push(plugin.on('state', receive))
   void load()
 }
 
@@ -172,6 +187,7 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
     <Stack gap="md">
       <Box paddingX="sm"><Stack gap="md">
         <Heading level={1}>{t.settings}</Heading>
+        <NewVersion s={s} t={t} />
         <Field label={t.language}>
           <Select label={t.language} labelHidden value={v.language} onChange={(x) => put('language', x)}
             options={[{ value: 'en', label: 'English' }, { value: 'ko', label: '한국어' }]} />
@@ -190,6 +206,11 @@ function SettingsForm({ s, t }: { s: State; t: T }) {
         <Stack gap="xs">
           <Switch label={t.orcaOtherChats} checked={v.orcaOtherChats} onChange={(on) => put('orcaOtherChats', on)} />
           <Text size="xs" muted>{v.orcaOtherChats ? t.orcaOtherChatsOn : t.orcaOtherChatsOff}</Text>
+        </Stack>
+        <Separator />
+        <Stack gap="xs">
+          <Switch label={t.updateNotice} checked={v.updateNotice !== false} onChange={(on) => put('updateNotice', on)} />
+          <Text size="xs" muted>{t.updateNoticeHelp}</Text>
         </Stack>
         <Separator />
       </Stack></Box>
@@ -274,7 +295,7 @@ function Connection({ s, t }: { s: State; t: T }) {
   }
   return (
     <Stack gap="sm">
-      <Row gap="xs" align="center">
+      <Row gap="xs" align="center" wrap>
         <Heading level={2}>{t.connection}</Heading>
         <Badge tone="warning">{hooks.count ? t.partly(hooks.count, hooks.total) : t.notConnected}</Badge>
       </Row>
@@ -301,6 +322,32 @@ function Connection({ s, t }: { s: State; t: T }) {
   )
 }
 
+/** A newer release: its name and notes, its button at the right end, and a line under them. */
+function NewVersion({ s, t }: { s: State; t: T }) {
+  const update = s.update
+  if (!update) return null
+  return (
+    <Stack gap="md">
+      <Row gap="sm" align="center" wrap>
+        <Box grow>
+          <Row gap="sm" align="center" wrap>
+            <Text size="sm" weight="semibold">{t.newVersion(update.version)}</Text>
+            {/* Markdown, not Link: Orca underlines its links only on hover in Link, and the other two panels underline this one. */}
+            <Markdown content={`[${t.whatsNew}](${update.url})`} />
+          </Row>
+        </Box>
+        {/* It grows too, so that the button stays at the right end when it takes a line of its own. */}
+        <Box grow>
+          <Row justify="end">
+            <Button size="sm" variant="outline" onPress={() => host.call('shell.openExternal', { url: update.page })}>{t.openPage}</Button>
+          </Row>
+        </Box>
+      </Row>
+      <Separator />
+    </Stack>
+  )
+}
+
 export default function Panel() {
   const s = read(state)
   const t = texts[s?.language ?? 'en']
@@ -308,7 +355,8 @@ export default function Panel() {
     const why = read(failed)
     return why ? <Callout tone="danger" title={t.problem}>{why}</Callout> : <Spinner label="Ask Me" labelHidden />
   }
-  if (s.problem) return <Callout tone="danger" title={t.problem}>{s.problem}</Callout>
+  if (read(form)) see(s)
+  if (s.problem) return <Stack gap="md"><Box paddingX="sm"><NewVersion s={s} t={t} /></Box><Callout tone="danger" title={t.problem}>{s.problem}</Callout></Stack>
   if (read(form)) return <Box maxWidth={560} paddingX="sm" paddingY="md"><SettingsForm s={s} t={t} /></Box>
   const notOpened = read(openError)
   return (
@@ -320,10 +368,21 @@ export default function Panel() {
           <Connection s={s} t={t} />
           {/* One wrapping row of siblings: nested rows could overflow, and a right-aligned overflow is cut off on the left. */}
           <Row align="center" gap="sm" wrap>
-            <Box grow><Heading level={2}>{t.history}</Heading></Box>
-            <Button size="sm" variant="ghost" onPress={openForm}>{t.settings}</Button>
+            <Box grow>
+              <Row align="center" gap="none" wrap>
+                <Box grow><Heading level={2}>{t.history}</Heading></Box>
+                {/* The only mark of a newer release outside the settings. A button takes only a lucide icon, before its
+                    text, so the dot stands right after it, in a slot that is kept whether or not it is filled. */}
+                <Row gap="none" align="center">
+                  <Button size="xs" variant="ghost" tooltip={s.update && !s.update.seen ? t.settingsUpdate(s.update.version) : undefined} onPress={openForm}>{t.settings}</Button>
+                  <Box width={12} shrink={false}>
+                    {s.update && !s.update.seen ? <Image size="xs" src="media/update-dot-after.png" alt={t.settingsUpdate(s.update.version)} /> : null}
+                  </Box>
+                </Row>
+              </Row>
+            </Box>
             <Box shrink={false}><Switch label={s.paused ? t.off : t.on} checked={!s.paused} onChange={(on) => pause(!on)} /></Box>
-            <Button size="sm" variant="ghost" tooltip={t.previewHelp} onPress={() => plugin.request('preview')}>{t.preview}</Button>
+            <Button size="xs" variant="ghost" tooltip={t.previewHelp} onPress={() => plugin.request('preview')}>{t.preview}</Button>
           </Row>
           {notOpened?.notice ? <Callout>{notOpened.why}</Callout> : notOpened ? <Callout tone="danger" title={{ chat: t.chatFailed, draft: t.draftFailed, pause: t.pauseFailed }[notOpened.what]}>{notOpened.why}</Callout> : null}
         </Stack></Box>

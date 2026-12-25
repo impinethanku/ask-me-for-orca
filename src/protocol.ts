@@ -13,6 +13,7 @@ export type Settings = {
   paused: boolean
   skipApps: string
   orcaOtherChats: boolean
+  updateNotice: boolean
   skipFolders: string
   skipWordsOn: boolean
   skipWords: string
@@ -42,11 +43,14 @@ export type State = {
   settingErrors: string[]
   warning: string
   problem: string
+  /** A newer release than the installed one. `seen` once the settings have shown it. */
+  update?: { version: string; url: string; page: string; seen?: boolean } | null
 }
 
 declare module 'orca' {
   interface PluginRequests {
     state: { input: undefined; output: State }
+    seeUpdate: { input: { version: string }; output: null }
     chat: { input: { id: string }; output: { error?: string; notice?: string } }
     draft: { input: { id: string }; output: { error?: string } }
     form: { input: undefined; output: { values: Settings; apps: string[]; exe: string } }

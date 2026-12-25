@@ -140,11 +140,12 @@ The popup and the panel come in English and Korean. The panel follows Orca's lig
 
 ## What stays on your computer
 
-On Windows, Ask Me downloads Microsoft's WebView2 files from NuGet once, the first time it runs. Apart from that it makes no network requests of its own. Your answers go to the agent that asked, and these files stay on your computer:
+On Windows, Ask Me downloads Microsoft's WebView2 files from NuGet once, the first time it runs. Apart from that, its one network request asks GitHub once a day whether a newer version is out, and sends nothing about you or your questions. You can turn it off in Settings. Your answers go to the agent that asked, and these files stay on your computer:
 
 | What | Where |
 | --- | --- |
 | Your last 20 popups, with the first 200 characters of each question | `~/.ask-popup-orca` |
+| What GitHub last said about new versions, and the version you last saw in Settings | `~/.ask-popup-orca` (`update.json`, `update-seen.txt`) |
 | Unsent answers, including replies saved when the question was already answered in the chat | Text files in the same folder as pasted images. The panel opens them. |
 | Images you pasted | `~/.claude/ask_popup_attachments`, or the folder you set |
 

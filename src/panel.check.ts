@@ -13,6 +13,8 @@ const show = (patch: Partial<State>) => ({ requests: { state: () => ({ ...base, 
 
 export default defineCheck({
   history: show({ history: past }),
+  update: show({ history: past, update: { version: '1.2.0', url: 'https://github.com/impinethanku/ask-me-for-orca/releases/tag/v1.2.0', page: 'https://orca.dev/plugins/impinethanku.ask-popup?catalog=community' } }),
+  updateEn: show({ language: 'en', update: { version: '1.2.0', url: 'https://github.com/impinethanku/ask-me-for-orca/releases/tag/v1.2.0', page: 'https://orca.dev/plugins/impinethanku.ask-popup?catalog=community' } }),
   historyEn: show({ history: past, language: 'en' }),
   empty: show({}),
   other: show({ hooks: { ...hooks, count: 0, lastCall: null, others: ['C:/old/ask_popup.py'] } }),

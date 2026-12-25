@@ -6,7 +6,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { watch } from 'node:fs'
+import { readFileSync, watch } from 'node:fs'
 import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -16,6 +16,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { inflateRawSync } from 'node:zlib'
 import { asker, chatQuestions } from './asks.mjs'
 import { problemAfter, startProblem, watchesScreen } from './screen.mjs'
+import { keepChecking, readPlain, updates } from './update.mjs'
 
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', 'popup')
 // Not under AppData: Python from the Microsoft Store gets a private copy of that folder.
@@ -28,6 +29,9 @@ const PENDING = join(APP, 'orca-settings.pending.json')
 // that the local file has already stood in for that PENDING (see standIn).
 const STOOD_IN = join(APP, 'orca-settings.pending.stood-in')
 const MANIFEST = join(dirname(fileURLToPath(import.meta.url)), '..', 'orca-plugin.json')
+// Beside APP, not in it: what GitHub last said about new versions, and the newest version seen in the settings.
+const UPDATE = join(dirname(APP), 'update.json')
+const SEEN = join(dirname(APP), 'update-seen.txt')
 const POLL_MS = 2000
 const BEAT_MS = 5000 // How often the hooks hear that the plugin is on (see lifecycle.py).
 const ASK_MS = 1000 // How often Orca's record of the chats is asked for waiting questions (well under 1 ms each).
@@ -526,7 +530,7 @@ const wellShaped = (found) => isObject(found) && isObject(found.values) &&
 const stops = []
 
 export default async function activate(orca) {
-  const state = { language: 'en', paused: false, history: [], hooks: null, settingErrors: [], warning: '', problem: '' }
+  const state = { language: 'en', paused: false, history: [], hooks: null, settingErrors: [], warning: '', problem: '', update: null }
   let open = []
   // Linux without DISPLAY: say from the start why popups may not open (screen.mjs).
   let webviewProblem = startProblem()
@@ -543,6 +547,21 @@ export default async function activate(orca) {
     if (now === shown) return
     shown = now
     orca.panels.post('state', state)
+  }
+
+  // The notice of a newer release: GitHub is asked at most once a day.
+  // Read at once: an await here would let deactivate run before there is anything for it to stop.
+  const update = updates({ installed: JSON.parse(readFileSync(MANIFEST, 'utf8')).version, file: UPDATE })
+  // What Orca's setting last read as, for when it cannot be read.
+  let noticeOn = true
+  // Seen in this run, so the dot goes out even when SEEN cannot be written.
+  let seenNow = ''
+  async function showUpdate() {
+    const on = (noticeOn = (await orca.settings.get()).updateNotice !== false)
+    // Off, GitHub is not asked; on again, it is asked right away, without holding up whoever called.
+    if (await update.setOn(on)) void update.check().then(async () => { await showUpdate(); await publish() }).catch(() => {})
+    const found = await update.current()
+    state.update = found && { ...found, seen: found.version === seenNow || found.version === (await readPlain(SEEN).catch(() => '')) }
   }
 
   let reading
@@ -583,6 +602,7 @@ export default async function activate(orca) {
     } catch (error) {
       state.settingErrors = [error.message]
     }
+    await showUpdate().catch(() => {})
     await publish()
   }
 
@@ -756,6 +776,13 @@ export default async function activate(orca) {
   const ready = (async () => {
     if (!supportedPlatform()) throw new Error('Ask Me is not supported on this platform.')
     stops.push(() => quit.abort())
+    stops.push(keepChecking(async () => {
+      await ready // Nothing goes to the panel before the start is through.
+      await showUpdate()
+      await update.check()
+      await showUpdate()
+      await publish()
+    }))
     await beat()
     if (off()) return
     const beating = setInterval(() => void beat().catch((error) => orca.log(`alive: ${error.message}`)), BEAT_MS)
@@ -859,6 +886,8 @@ export default async function activate(orca) {
     for (const [key, value] of Object.entries(values)) {
       if (now[key] !== value) await orca.settings.set(key, value)
     }
+    // Only Orca keeps this one: the popup does not use it.
+    if (typeof given.updateNotice === 'boolean' && (now.updateNotice !== false) !== given.updateNotice) await orca.settings.set('updateNotice', given.updateNotice)
     await applySettings()
     return { errors, error }
   }
@@ -871,6 +900,7 @@ export default async function activate(orca) {
 
   orca.panels.handle('state', async () => {
     await afterStart()
+    await showUpdate().catch(() => {})
     if (!state.problem) await refreshHooks()
     return state
   })
@@ -890,7 +920,19 @@ export default async function activate(orca) {
       return { error: TEXT[state.language].stale }
     })
   }
-  orca.panels.handle('form', async () => (await afterStart(), bridge('form')))
+  orca.panels.handle('seeUpdate', async ({ version }) => {
+    seenNow = String(version)
+    await mkdir(dirname(SEEN), { recursive: true })
+      .then(() => writeWhole(SEEN, seenNow))
+      .catch((error) => orca.log(`Ask Me: could not write ${SEEN}: ${error.message}`))
+    await showUpdate().catch(() => {})
+    await publish()
+  })
+  orca.panels.handle('form', async () => {
+    await afterStart()
+    const form = await bridge('form')
+    return { ...form, values: { ...form.values, updateNotice: await orca.settings.get().then((now) => now.updateNotice !== false, () => noticeOn) } }
+  })
   orca.panels.handle('save', (given) => serial(() => saveSettings(given)))
   // Only this one value: a wrong value waiting in Orca's settings is neither saved nor in the way.
   orca.panels.handle('pause', ({ paused }) => serial(async () => {
