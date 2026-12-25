@@ -79,6 +79,8 @@ test("no newer release, a failure, a rate limit and an odd answer say nothing", 
     answers({ statusVersion: 1, repos: { "someone/else": { state: "listed", ref: "refs/tags/someone/else/9.0.0" } } }).fetch,
     answers({ statusVersion: 1, repos: { "impinethanku/ask-me-for-orca": { state: "listed", ref: "v2.0.0" } } }).fetch,
     answers({ statusVersion: 1, repos: { "impinethanku/ask-me-for-orca": { state: "listed", ref: 3 } } }).fetch,
+    // another owner's name as long as ours: the version at the same place is not ours
+    answers({ statusVersion: 1, repos: { "impinethanku/ask-me-for-orca": { state: "listed", ref: "refs/tags/impinethankx/ask-me-for-orca/2.0.0" } } }).fetch,
     answers({ statusVersion: 1 }).fetch,
     answers(status("2.0.0"), 404).fetch,
     answers({ message: "API rate limit exceeded" }, 403).fetch,
