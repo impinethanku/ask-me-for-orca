@@ -353,12 +353,19 @@ export default function Panel() {
           <Connection s={s} t={t} />
           {/* One wrapping row of siblings: nested rows could overflow, and a right-aligned overflow is cut off on the left. */}
           <Row align="center" gap="sm" wrap>
-            <Box grow><Heading level={2}>{t.history}</Heading></Box>
-            {/* The only mark of a newer release outside the settings. It stands in the free space before the button, which stays put. */}
-            <Row gap="none" align="start">
-              {s.update && !s.update.seen ? <Image size="xs" src="media/update-dot.png" alt={t.settingsUpdate(s.update.version)} /> : null}
-              <Button size="sm" variant="ghost" tooltip={s.update && !s.update.seen ? t.settingsUpdate(s.update.version) : undefined} onPress={openForm}>{t.settings}</Button>
-            </Row>
+            <Box grow>
+              <Row align="center" gap="none" wrap>
+                <Box grow><Heading level={2}>{t.history}</Heading></Box>
+                {/* The only mark of a newer release outside the settings. Its slot stands where the gap before the
+                    button would, filled or not, so the dot moves nothing when it comes and goes. */}
+                <Row gap="none" align="start">
+                  <Box width={8} shrink={false}>
+                    {s.update && !s.update.seen ? <Image size="xs" src="media/update-dot.png" alt={t.settingsUpdate(s.update.version)} /> : null}
+                  </Box>
+                  <Button size="sm" variant="ghost" tooltip={s.update && !s.update.seen ? t.settingsUpdate(s.update.version) : undefined} onPress={openForm}>{t.settings}</Button>
+                </Row>
+              </Row>
+            </Box>
             <Box shrink={false}><Switch label={s.paused ? t.off : t.on} checked={!s.paused} onChange={(on) => pause(!on)} /></Box>
             <Button size="sm" variant="ghost" tooltip={t.previewHelp} onPress={() => plugin.request('preview')}>{t.preview}</Button>
           </Row>
