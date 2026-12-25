@@ -1,7 +1,7 @@
 /**
- * Asks GitHub whether Orca's marketplace has a newer release of this plugin, at most once a day. The marketplace tags
- * each release it takes in its mirror of the plugins, so those tag names are what is asked for, and only the version
- * numbers are taken from the answer. Nothing about the person or the computer is sent with the question.
+ * Asks GitHub whether Orca's marketplace lists a newer release of this plugin, at most once a day. The marketplace keeps
+ * what it lists in one file, written in the same commit as its catalog, and only this plugin's version number is taken
+ * from it. Nothing about the person or the computer is sent with the question.
  */
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -9,11 +9,8 @@ import { dirname } from "node:path";
 
 const REPO = "impinethanku/ask-me-for-orca";
 const TAGS = `refs/tags/${REPO}/`;
-/**
- * Every tag of this plugin in the marketplace's mirror. The catalog installs from these tags, so a release it lists has
- * its tag; the tag may be there a few minutes before the list shows the release.
- */
-export const LISTED = `https://api.github.com/repos/stablyai/orca-community-mirror/git/matching-${TAGS}`;
+/** What the marketplace lists, repository by repository. Asked for as the file itself. */
+export const LISTED = "https://api.github.com/repos/stablyai/orca-community-plugins/contents/status.json";
 /** Orca's install link (docs: plugin-catalog, Install links) by way of orca.dev, as a panel can open only web pages. */
 const CATALOG = "community";
 export const PLUGIN_PAGE = `https://orca.dev/plugins/impinethanku.ask-popup?catalog=${CATALOG}`;
@@ -33,18 +30,15 @@ export function newer(candidate, installed) {
 export const readPlain = async (file) => ((await lstat(file)).isFile() ? readFile(file, "utf8") : "");
 
 /**
- * The highest release among the mirror's tags, as "v1.2.3", or "" when there is none. Only `<repo>/1.2.3` counts:
- * not a pre-release, nor the older names that have one more part.
+ * The release the marketplace lists for this plugin, as "v1.2.3", or "" for every other answer: the plugin taken out or
+ * refused, or a file that is not laid out as it was. What is not known to be listed is not told of.
  */
-function highest(refs) {
-  let best = "";
-  for (const item of Array.isArray(refs) ? refs : []) {
-    const ref = item?.ref;
-    if (typeof ref !== "string" || !ref.startsWith(TAGS)) continue;
-    const name = ref.slice(TAGS.length);
-    if (/^\d/.test(name) && VERSION.test(name) && (!best || newer(name, best))) best = name;
-  }
-  return best && `v${best}`;
+function listedIn(status) {
+  const file = status;
+  const repo = file?.statusVersion === 1 ? file.repos?.[REPO] : undefined;
+  const ref = repo?.state === "listed" ? repo.ref : "";
+  const name = typeof ref === "string" && ref.startsWith(TAGS) ? ref.slice(TAGS.length) : "";
+  return /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(name) ? `v${name}` : "";
 }
 
 /**
@@ -95,11 +89,10 @@ export function updates({ installed, file, fetch = globalThis.fetch, now = Date.
     await save();
     if (!on) return; // turned off while saving
     try {
-      const answer = await fetch(LISTED, { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(10_000) });
+      const answer = await fetch(LISTED, { headers: { accept: "application/vnd.github.raw" }, signal: AbortSignal.timeout(10_000) });
       if (!answer.ok) return;
-      const listed = highest(await answer.json());
-      if (!listed) return; // an empty or odd answer keeps what was known
-      tag = listed;
+      // An answer that cannot be read (offline, an error status, cut off) says nothing and keeps what was known.
+      tag = listedIn(await answer.json());
       await save();
     } catch {
       // offline, timed out or not JSON: nothing is said

@@ -2702,7 +2702,7 @@ test('the new version notice is asked after the start and told to the panel; an 
   await rm(join(dir, 'update.json'), { force: true })
   let asked = 0, broken = false, off = false
   const fetch = globalThis.fetch, realTimeout = globalThis.setTimeout, checks: (() => void)[] = []
-  globalThis.fetch = (input: any, init?: any) => String(input).includes('api.github.com') ? (asked++, Promise.resolve(new Response('[{"ref":"refs/tags/impinethanku/ask-me-for-orca/99.0.0"}]'))) : fetch(input, init)
+  globalThis.fetch = (input: any, init?: any) => String(input).includes('api.github.com') ? (asked++, Promise.resolve(new Response('{"statusVersion":1,"repos":{"impinethanku/ask-me-for-orca":{"state":"listed","ref":"refs/tags/impinethanku/ask-me-for-orca/99.0.0"}}}'))) : fetch(input, init)
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: any[]) => {
     if (ms === 30_000) checks.push(run)
     return realTimeout(run, ms, ...rest)
