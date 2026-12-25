@@ -11,6 +11,7 @@
   },
   "repository": "https://github.com/impinethanku/ask-me-for-orca",
   "license": "MIT",
+  "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
     "alt": "Ask Me: an agent's question in a small window, on top of a page about folding a paper crane"
