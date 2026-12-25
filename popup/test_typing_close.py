@@ -103,6 +103,13 @@ class TypingCloseTests(unittest.TestCase):
             with self.subTest(name=name):
                 sid = "t_" + name
                 cancelled_at = []
+                killed_at = []
+                end_window = subprocess.Popen.kill
+
+                def kill(process):
+                    killed_at.append(time.monotonic())
+                    end_window(process)
+
                 def close():
                     marker = live.path(sid, "typing")
                     if name.startswith("empty"):
@@ -121,18 +128,25 @@ class TypingCloseTests(unittest.TestCase):
 
                 steps = [{"do": action, "ms": ms} for action, ms in plan]
                 with patch.object(ask_popup, "UI", str(script)), patch.object(ask_popup, "UI_WV", str(script)), \
-                     patch.object(ask_popup, "ui_spec", side_effect=lambda spec: spec):
+                     patch.object(ask_popup, "ui_spec", side_effect=lambda spec: spec), \
+                     patch.object(subprocess.Popen, "kill", kill):
                     with PopupSession(sid) as session:
                         t = threading.Thread(target=close, daemon=True)
                         t.start()
                         result = ask_popup.run_ui({"mode": "text", "text": "Q?", "wait_sec": 10,
                                                    "attach_dir": str(self.root), "_plan": steps},
                                                   session, live_id=sid)
+                        returned_at = time.monotonic()
                         t.join(timeout=2)
                 self.assertEqual(bool(result and result.get("answer") == "late"), keep, name)
                 self.assertFalse(live.path(sid, "typing").exists(), name)
                 if name.startswith("empty"):
-                    self.assertLess(time.monotonic() - cancelled_at[0], 1.0)
+                    # Up to the moment the popup is ended: how long Windows then takes to remove the process
+                    # depends on how busy the PC is.
+                    self.assertEqual(len(killed_at), 1, name)
+                    self.assertLess(killed_at[0] - cancelled_at[0], 1.0)
+                    # The hook must not hang after that either. The window would close by itself after 4 seconds.
+                    self.assertLess(returned_at - cancelled_at[0], 2.5)
 
     def test_dead_popup_marker_does_not_protect_new_popup(self):
         sid = "stale"
