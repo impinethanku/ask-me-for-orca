@@ -1,5 +1,5 @@
 import {
-  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, host, Image, Input, Link, List, ListItem, plugin, read, RelativeTime, Row,
+  atom, Badge, Box, Button, Callout, Card, Code, Field, RadioGroup, Heading, host, Image, Input, Link, List, Markdown, ListItem, plugin, read, RelativeTime, Row,
   Select, Separator, set, Spinner, Stack, Switch, Text, Textarea,
   type OrcaNode, type PanelContext
 } from 'orca'
@@ -332,7 +332,8 @@ function NewVersion({ s, t }: { s: State; t: T }) {
         <Box grow>
           <Row gap="sm" align="center" wrap>
             <Text size="sm" weight="semibold">{t.newVersion(update.version)}</Text>
-            <Link href={update.url}>{t.whatsNew}</Link>
+            {/* Markdown, not Link: Orca underlines its links only on hover in Link, and the other two panels underline this one. */}
+            <Markdown content={`[${t.whatsNew}](${update.url})`} />
           </Row>
         </Box>
         {/* It grows too, so that the button stays at the right end when it takes a line of its own. */}

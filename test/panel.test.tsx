@@ -66,3 +66,9 @@ test('a refused "seen" leaves the dot, raises no error, and the next drawing ask
   assert.deepEqual(unhandled, [])
   assert.deepEqual(drawn.errors, [])
 })
+
+test('the notes of a newer release are an underlined link to its page on GitHub', async () => {
+  const drawn = await mount(panel, { host: host({ ...base, update }) })
+  await drawn.press({ type: 'Button', text: 'Settings' })
+  assert.equal(drawn.find({ type: 'Markdown' })?.props.content, `[What’s new](${update.url})`)
+})
