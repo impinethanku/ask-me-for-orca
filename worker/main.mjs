@@ -6,7 +6,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { watch } from 'node:fs'
+import { readFileSync, watch } from 'node:fs'
 import { access, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { inflateRawSync } from 'node:zlib'
 import { asker, chatQuestions } from './asks.mjs'
 import { problemAfter, startProblem, watchesScreen } from './screen.mjs'
-import { keepChecking, updates } from './update.mjs'
+import { keepChecking, readPlain, updates } from './update.mjs'
 
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', 'popup')
 // Not under AppData: Python from the Microsoft Store gets a private copy of that folder.
@@ -550,13 +550,16 @@ export default async function activate(orca) {
   }
 
   // The notice of a newer release: GitHub is asked at most once a day.
-  const update = updates({ installed: JSON.parse(await readFile(MANIFEST, 'utf8')).version, file: UPDATE })
+  // Read at once: an await here would let deactivate run before there is anything for it to stop.
+  const update = updates({ installed: JSON.parse(readFileSync(MANIFEST, 'utf8')).version, file: UPDATE })
+  // What Orca's setting last read as, for when it cannot be read.
+  let noticeOn = true
   async function showUpdate() {
-    const on = (await orca.settings.get()).updateNotice !== false
+    const on = (noticeOn = (await orca.settings.get()).updateNotice !== false)
     // Off, GitHub is not asked; on again, it is asked right away, without holding up whoever called.
-    if ((await update.setOn(on)) && on) void update.check().then(async () => { await showUpdate(); await publish() }).catch(() => {})
+    if (await update.setOn(on)) void update.check().then(async () => { await showUpdate(); await publish() }).catch(() => {})
     const found = await update.current()
-    const closed = found && (await readFile(CLOSED, 'utf8').catch(() => ''))
+    const closed = found && (await readPlain(CLOSED).catch(() => ''))
     state.update = found && found.version !== closed ? found : null
   }
 
@@ -773,6 +776,7 @@ export default async function activate(orca) {
     if (!supportedPlatform()) throw new Error('Ask Me is not supported on this platform.')
     stops.push(() => quit.abort())
     stops.push(keepChecking(async () => {
+      await ready // Nothing goes to the panel before the start is through.
       await showUpdate()
       await update.check()
       await showUpdate()
@@ -895,7 +899,7 @@ export default async function activate(orca) {
 
   orca.panels.handle('state', async () => {
     await afterStart()
-    await showUpdate()
+    await showUpdate().catch(() => {})
     if (!state.problem) await refreshHooks()
     return state
   })
@@ -917,14 +921,14 @@ export default async function activate(orca) {
   }
   orca.panels.handle('closeUpdate', async ({ version }) => {
     await mkdir(dirname(CLOSED), { recursive: true })
-    await writeFile(CLOSED, String(version))
-    await showUpdate()
+    await writeWhole(CLOSED, String(version))
+    await showUpdate().catch(() => {})
     await publish()
   })
   orca.panels.handle('form', async () => {
     await afterStart()
     const form = await bridge('form')
-    return { ...form, values: { ...form.values, updateNotice: (await orca.settings.get()).updateNotice !== false } }
+    return { ...form, values: { ...form.values, updateNotice: await orca.settings.get().then((now) => now.updateNotice !== false, () => noticeOn) } }
   })
   orca.panels.handle('save', (given) => serial(() => saveSettings(given)))
   // Only this one value: a wrong value waiting in Orca's settings is neither saved nor in the way.

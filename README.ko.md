@@ -176,6 +176,7 @@ Windows에서는 처음 실행할 때 한 번 Microsoft의 WebView2 파일을 Nu
 | 내용 | 위치 |
 | --- | --- |
 | 최근 팝업 20개와 각 질문의 앞 200자 | `~/.ask-popup-orca` |
+| 새 버전 확인 결과와 알림을 닫은 버전 | `~/.ask-popup-orca` (`update.json`, `update-closed.txt`) |
 | 보내지 못한 답(채팅에서 먼저 답한 뒤 팝업에 남은 답 포함) | 사진과 같은 폴더의 텍스트 파일. 패널에서 열 수 있습니다. |
 | 붙여 넣은 사진 | `~/.claude/ask_popup_attachments` 또는 직접 정한 폴더 |
 

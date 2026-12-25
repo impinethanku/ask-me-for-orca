@@ -2686,3 +2686,44 @@ test('the new version notice goes off and on with its setting, and a closed vers
     await worker.deactivate()
   }
 })
+
+test('the new version notice is asked after the start and told to the panel; an unreadable setting stops nothing', { timeout: 60000 }, async () => {
+  await rm(join(dir, 'update.json'), { force: true })
+  let asked = 0, broken = false, off = false
+  const fetch = globalThis.fetch, realTimeout = globalThis.setTimeout, checks: (() => void)[] = []
+  globalThis.fetch = (input: any, init?: any) => String(input).includes('api.github.com') ? (asked++, Promise.resolve(new Response('{"tag_name":"v99.0.0"}'))) : fetch(input, init)
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: any[]) => {
+    if (ms === 30_000) checks.push(run)
+    return realTimeout(run, ms, ...rest)
+  }) as typeof setTimeout
+  const host = mockHost({ capabilities: ['settings:own', 'agent:read'] })
+  const worker = await mountWorker(withSettings((settings) => ({
+    get: async (...args: any[]) => {
+      if (broken) throw new Error('made up for the test')
+      const found = await settings.get(...args)
+      return off ? { ...found, updateNotice: false } : found
+    }
+  })), { host })
+  const state = async () => (await worker.request('state')) as any
+  try {
+    assert.equal((await state()).update, null)
+    assert.equal(asked, 0)
+    assert.equal(checks.length, 1)
+    broken = true
+    checks[0]!() // A rejection nobody catches would fail the test.
+    await sleep(200)
+    assert.equal((await state()).update, null)
+    assert.equal(((await worker.request('form')) as any).values.updateNotice, true)
+    broken = false
+    checks[0]!()
+    await until(async () => (await state()).update?.version === '99.0.0')
+    assert.equal(asked, 1)
+    off = true
+    assert.equal((await state()).update, null)
+  } finally {
+    globalThis.fetch = fetch
+    globalThis.setTimeout = realTimeout
+    await rm(join(dir, 'update.json'), { force: true })
+    await worker.deactivate()
+  }
+})
