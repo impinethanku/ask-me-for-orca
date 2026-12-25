@@ -1,6 +1,6 @@
 const en = {
   newVersion: (v: string) => `New version ${v}`,
-  updateHow: 'Update it in Settings → Plugins.',
+  updateHow: 'Update it in Settings\u00a0→\u00a0Plugins.',
   whatsNew: 'What’s new',
   openPage: 'Open plugin page',
   closeNotice: 'Dismiss the notice for this version',
@@ -67,7 +67,7 @@ const en = {
 
 const ko: typeof en = {
   newVersion: (v) => `새 버전 ${v}`,
-  updateHow: '업데이트는 설정 → 플러그인에서 합니다.',
+  updateHow: '업데이트는 설정\u00a0→\u00a0플러그인에서 합니다.',
   whatsNew: '바뀐 점',
   openPage: '플러그인 페이지 열기',
   closeNotice: '이 버전 알림 닫기',
