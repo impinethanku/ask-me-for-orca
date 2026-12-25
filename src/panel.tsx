@@ -324,7 +324,7 @@ function NewVersion({ s, t }: { s: State; t: T }) {
   if (!update) return null
   return (
     <Stack gap="md">
-      <Row gap="md" align="center" wrap>
+      <Row gap="sm" align="center" wrap>
         <Text size="sm" weight="semibold">{t.newVersion(update.version)}</Text>
         <Link href={update.url}>{t.whatsNew}</Link>
         <Button size="sm" variant="outline" onPress={() => host.call('shell.openExternal', { url: update.page })}>{t.openPage}</Button>
@@ -356,18 +356,18 @@ export default function Panel() {
             <Box grow>
               <Row align="center" gap="none" wrap>
                 <Box grow><Heading level={2}>{t.history}</Heading></Box>
-                {/* The only mark of a newer release outside the settings. Its slot stands where the gap before the
-                    button would, filled or not, so the dot moves nothing when it comes and goes. */}
-                <Row gap="none" align="start">
-                  <Box width={8} shrink={false}>
-                    {s.update && !s.update.seen ? <Image size="xs" src="media/update-dot.png" alt={t.settingsUpdate(s.update.version)} /> : null}
+                {/* The only mark of a newer release outside the settings. A button takes only a lucide icon, before its
+                    text, so the dot stands right after it, in a slot that is kept whether or not it is filled. */}
+                <Row gap="none" align="center">
+                  <Button size="xs" variant="ghost" tooltip={s.update && !s.update.seen ? t.settingsUpdate(s.update.version) : undefined} onPress={openForm}>{t.settings}</Button>
+                  <Box width={12} shrink={false}>
+                    {s.update && !s.update.seen ? <Image size="xs" src="media/update-dot-after.png" alt={t.settingsUpdate(s.update.version)} /> : null}
                   </Box>
-                  <Button size="sm" variant="ghost" tooltip={s.update && !s.update.seen ? t.settingsUpdate(s.update.version) : undefined} onPress={openForm}>{t.settings}</Button>
                 </Row>
               </Row>
             </Box>
             <Box shrink={false}><Switch label={s.paused ? t.off : t.on} checked={!s.paused} onChange={(on) => pause(!on)} /></Box>
-            <Button size="sm" variant="ghost" tooltip={t.previewHelp} onPress={() => plugin.request('preview')}>{t.preview}</Button>
+            <Button size="xs" variant="ghost" tooltip={t.previewHelp} onPress={() => plugin.request('preview')}>{t.preview}</Button>
           </Row>
           {notOpened?.notice ? <Callout>{notOpened.why}</Callout> : notOpened ? <Callout tone="danger" title={{ chat: t.chatFailed, draft: t.draftFailed, pause: t.pauseFailed }[notOpened.what]}>{notOpened.why}</Callout> : null}
         </Stack></Box>
