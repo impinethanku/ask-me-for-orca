@@ -9,7 +9,10 @@ import { dirname } from "node:path";
 
 const REPO = "impinethanku/ask-me-for-orca";
 const TAGS = `refs/tags/${REPO}/`;
-/** Every tag of this plugin in the marketplace's mirror. The tag is made shortly before the catalog lists the release. */
+/**
+ * Every tag of this plugin in the marketplace's mirror. The catalog installs from these tags, so a release it lists has
+ * its tag; the tag may be there a few minutes before the list shows the release.
+ */
 export const LISTED = `https://api.github.com/repos/stablyai/orca-community-mirror/git/matching-${TAGS}`;
 /** Orca's install link (docs: plugin-catalog, Install links) by way of orca.dev, as a panel can open only web pages. */
 const CATALOG = "community";
