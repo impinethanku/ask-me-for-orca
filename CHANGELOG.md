@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1
+
+- A dot next to **Settings** tells you when a newer version is in Orca's marketplace. What changed and **Update** are at the top of the settings.
+- It asks GitHub once a day and sends nothing about you or your questions. Turn it off with **New version notice** in the settings.
+- Ask Me has its own icon in the marketplace.
+- Korean words in the panel no longer break in the middle when it is narrow.
+
 ## 1.1.0
 
 - While you're in Orca, questions from other chats now pop up too, also while a terminal, file or browser tab is open. A question whose chat is on screen stays in Orca.
