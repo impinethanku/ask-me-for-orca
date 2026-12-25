@@ -5,7 +5,7 @@
 - A dot next to **Settings** tells you when a newer version is in Orca's marketplace. What changed and **Update** are at the top of the settings.
 - It asks GitHub once a day and sends nothing about you or your questions. Turn it off with **New version notice** in the settings.
 - Ask Me has its own icon in the marketplace.
-- Korean words in the panel no longer break in the middle when it is narrow.
+- Korean labels in the panel no longer break in the middle of a word when it is narrow.
 
 ## 1.1.0
 
