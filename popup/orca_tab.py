@@ -322,6 +322,25 @@ def member_of(chat, folder=None):
         return None
 
 
+def claude_session(chat, folder=None):
+    """The Claude session the chat runs now, by Orca's record (agent-session-domain.db), or None when that can't be
+    known. One short read-only read; never raises."""
+    try:
+        import sqlite3
+        db = Path(folder or data_folder(), "agent-session-domain.db")
+        if not db.is_file():
+            return None
+        connection = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.25, isolation_level=None)
+        try:
+            row = connection.execute("SELECT adopted_native_id FROM agent_session_records WHERE session_id = ?",
+                                     (chat,)).fetchone()
+        finally:
+            connection.close()
+        return row[0] if row else None
+    except Exception:  # Any problem with the file.
+        return None
+
+
 def room_of(chat, folder=None):
     """The id of the room or thread member_of finds, or None."""
     member = member_of(chat, folder)

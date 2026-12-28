@@ -1317,15 +1317,24 @@ def handle(session_id):
         # Sent from the popup in an Orca chat: it goes in as the user's own message. Claude Code records the exit 2
         # below as a background task's notice, which the agent must not take as the user's approval.
         chat = orca_tab.usable(os.environ.get("ORCA_AGENT_SESSION_ID", ""))
-        if chat and not room and not got.get("_board") and str(answer).strip():
+        # A claude started inside the chat inherits its id: only the session Orca records for the chat is that chat's.
+        if (chat and not room and not got.get("_board") and str(answer).strip()
+                and orca_tab.claude_session(chat) == session_id):
+            # On disk first: the hook's time limit can end it while it is still sending.
+            kept = got.get("draft")
+            saved = kept or save_late_answer(
+                {"who": data.get("who") or project_name(), "mode": "text", "text": shown,
+                 "attach_dir": str(ask_config.attach_path(config["ATTACH_DIR"]))}, got)
             sent = send_to_chat(chat, str(answer))
             log(f"{mode} popup answer to the chat: {sent}")
+            if saved and not kept and sent != "unknown":
+                try:
+                    Path(saved).unlink()
+                except OSError as error:
+                    log(f"{mode} sent answer's copy not removed: {error!r}")
             if sent == "sent":
                 return 0
-            saved = sent == "unknown" and (got.get("draft") or save_late_answer(
-                {"who": data.get("who") or project_name(), "mode": "text", "text": shown,
-                 "attach_dir": str(ask_config.attach_path(config["ATTACH_DIR"]))}, got))
-            if saved:  # Without the answer itself: it may already be in the chat.
+            if sent == "unknown" and saved:  # Without the answer itself: it may already be in the chat.
                 sys.stderr.write(f"팝업 답이 이 채팅에 들어갔는지 확인하지 못함. 채팅에 없으면 이 파일을 읽을 것: {saved}"
                                  if config["LANGUAGE"] == "ko" else
                                  f"Could not confirm that the popup answer reached this chat. If it is not there, "

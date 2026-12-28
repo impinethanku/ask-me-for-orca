@@ -25,6 +25,7 @@ import live
 import plugin_bridge
 import manage_hooks
 import opencode
+import orca_tab
 try:
     import lifecycle
 except ImportError:  # v0.1.0 has no such module.
@@ -488,8 +489,10 @@ class PopupReplyTests(unittest.TestCase):
 
     MAYBE = "Lost. The message may have been accepted. Rerun the exact command with `--retry-request req-1`."
 
-    def stop(self, got, results=(), chat=CHAT, exe="orca"):
+    def stop(self, got, results=(), chat=CHAT, exe="orca", runs="itself"):
+        """runs: the Claude session Orca records for the chat; by default the one that asked."""
         self.results = list(results)
+        record = self.sid if runs == "itself" else runs
         env = {"ORCA_CLI_COMMAND": exe}
         if chat:
             env["ORCA_AGENT_SESSION_ID"] = chat
@@ -501,6 +504,7 @@ class PopupReplyTests(unittest.TestCase):
                 patch.object(ask_popup, "show", return_value=got), \
                 patch.object(ask_popup, "board_clear"), \
                 patch.object(ask_popup.subprocess, "run", self.fake_run), \
+                patch.object(ask_popup.orca_tab, "claude_session", return_value=record, create=True), \
                 redirect_stderr(err), redirect_stdout(io.StringIO()):
             code = ask_popup.handle(self.sid)
         return code, err.getvalue()
@@ -545,6 +549,7 @@ class PopupReplyTests(unittest.TestCase):
         for got in (None, {}, {"answer": ""}, {"skip": True}, {"closed": True}, {"draft": "C:/d.txt"}):
             with self.subTest(got=got):
                 self.assertEqual(self.stop(got), (0, ""))
+        self.assert_old_way(self.stop({"answer": " \n "}), " \n ")  # A blank answer is not a chat message.
         self.assertEqual(self.calls, [])
 
     def test_refused_or_unreachable_keeps_the_old_way(self):
@@ -590,6 +595,58 @@ class PopupReplyTests(unittest.TestCase):
     def test_unknown_outcome_without_a_file_gives_the_answer_the_old_way(self):
         with patch.object(ask_popup, "save_late_answer", return_value=""):
             self.assert_old_way(self.stop({"answer": "Yes"}, [subprocess.TimeoutExpired("orca", 90)]))
+
+    def test_a_child_claude_or_an_unknown_record_keeps_the_old_way(self):
+        """A child claude inherits the chat's id but has its own session."""
+        for runs in (uuid4().hex, None, ""):
+            with self.subTest(runs=runs):
+                self.assert_old_way(self.stop({"answer": "Yes"}, runs=runs))
+        self.assertEqual(self.calls, [])
+
+    def drafts(self):
+        return [path.read_text(encoding="utf-8-sig") for path in Path(self.directory.name).glob("draft_*.txt")]
+
+    def test_the_answer_is_on_disk_while_it_is_being_sent(self):
+        """The hook's time limit can end it mid-send."""
+        for result, left in ((self.ACCEPTED, 0), (self.failed("Refused. Nothing was sent."), 0),
+                             (KeyboardInterrupt(), 1)):
+            with self.subTest(result=result):
+                during = []
+                run = self.fake_run
+
+                def look(command, **kwargs):
+                    during.extend(self.drafts())
+                    return run(command, **kwargs)
+
+                with patch.object(self, "fake_run", look):
+                    try:
+                        self.stop({"answer": "Keep me"}, [result])
+                    except KeyboardInterrupt:  # Stands for the hook being killed.
+                        pass
+                self.assertEqual((len(during), len(self.drafts())), (1, left))
+                self.assertIn("Keep me", during[0])
+
+    def test_a_draft_saved_before_is_not_removed(self):
+        draft = Path(self.directory.name, "draft_earlier.txt")
+        draft.write_text("earlier", encoding="utf-8")
+        self.assertEqual(self.stop({"answer": "Yes", "draft": str(draft)}, [self.ACCEPTED]), (0, ""))
+        self.assertEqual(self.drafts(), ["earlier"])
+
+    def test_the_session_orca_records_for_a_chat(self):
+        import sqlite3
+        folder = Path(self.directory.name, "orca")
+        folder.mkdir()
+        self.assertIsNone(orca_tab.claude_session("a", folder))  # No file.
+        connection = sqlite3.connect(folder / "agent-session-domain.db")
+        self.addCleanup(connection.close)
+        self.assertIsNone(orca_tab.claude_session("a", folder))  # No table.
+        connection.execute("CREATE TABLE agent_session_records (session_id TEXT, adopted_native_id TEXT)")
+        connection.execute("INSERT INTO agent_session_records VALUES ('a', 'claude-1'), ('b', NULL)")
+        connection.commit()
+        self.assertEqual(orca_tab.claude_session("a", folder), "claude-1")
+        for chat in ("b", "c"):
+            self.assertIsNone(orca_tab.claude_session(chat, folder))
+        connection.close()
 
     def test_the_sent_message_close_hook_leaves_other_chats_alone(self):
         """The message runs this chat's UserPromptSubmit close hook, during the send or after it."""
