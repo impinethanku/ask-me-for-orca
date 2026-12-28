@@ -549,9 +549,14 @@ def open_chat(sid, cwd, terminal=""):
             return ""
         if not sid:
             raise OSError("This question did not come from an Orca chat.")
-        if sid.startswith(orca_tab.GROUP_CHAT) and not opens_rooms():
-            # A bot group room's hidden member chat: an older Orca opens the bot's own chat instead of the room. The
-            # popup window already brought Orca forward.
+        if sid.startswith(orca_tab.GROUP_CHAT):
+            # A bot group room's hidden member chat. Orca shows it nowhere, so its bot comes from the room's record,
+            # by id. An older Orca, or any once the room is gone, opens the bot's own chat instead: then only say
+            # where to answer. The popup window already brought Orca forward.
+            member = orca_tab.member_of(sid)
+            if member and isinstance(member[1], str) and opens_rooms():
+                run("bot", "chats", "open", sid, "--bot", member[1], "--focus")
+                return ""
             return ask_config.LABELS[ask_config.load()[0]["LANGUAGE"]]["room_open"]
         if re.search(r"[\\/]\.orca[\\/]bots[\\/][^\\/]", cwd, re.IGNORECASE):
             # A bot's home is a folder workspace, which "worktree activate" refuses. This also reopens a closed chat.

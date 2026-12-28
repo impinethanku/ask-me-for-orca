@@ -54,7 +54,7 @@ FLOATING_TABS = [{"id": FLOAT_TERM, "entityId": FLOAT_TERM, "contentType": "term
                  {"id": orca_tab.TAB + FLOAT_CHAT, "entityId": FLOAT_CHAT, "contentType": "agent-session"}]
 ROOMS = [{"id": ROOM, "hostId": "local", "name": "Team", "folder": "C:/work/team",
           "members": [{"sessionId": MEMBER}, {"sessionId": orca_tab.GROUP_CHAT + "c3"}],
-          "threads": [{"id": THREAD, "members": [{"sessionId": THREAD_MEMBER}]},
+          "threads": [{"id": THREAD, "members": [{"sessionId": THREAD_MEMBER, "botId": "bot-2"}]},
                       {"id": OTHER_THREAD, "members": [{"sessionId": orca_tab.GROUP_CHAT + "d4"}]}],
           "remoteMembers": [], "formerSessionIds": []},
          {"id": OTHER_ROOM, "hostId": "local", "members": [{"sessionId": orca_tab.GROUP_CHAT + "e5"}], "threads": []}]
@@ -1530,6 +1530,7 @@ class RoomRecordTests(unittest.TestCase):
         make_rooms(self.folder)
         self.assertEqual(orca_tab.room_of(MEMBER, self.folder), ROOM)
         self.assertEqual(orca_tab.room_of(THREAD_MEMBER, self.folder), THREAD)
+        self.assertEqual(orca_tab.member_of(THREAD_MEMBER, self.folder), (THREAD, "bot-2"))  # Opens the room with it.
         self.assertEqual(orca_tab.asker(MEMBER, folder=self.folder), {("chat", MEMBER), ("room", ROOM)})
         self.assertEqual(orca_tab.asker("orca_session_id:" + THREAD_MEMBER, folder=self.folder),
                          {("chat", THREAD_MEMBER), ("room", THREAD)})
