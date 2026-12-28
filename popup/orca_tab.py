@@ -296,11 +296,11 @@ def usable(chat):
     return chat.removeprefix("orca_session_id:") if isinstance(chat, str) else ""
 
 
-def room_of(chat, folder=None):
-    """The id of the group room, or of the room's thread, whose member chat this is, from orchestration.db; None when
-    that can't be known: no file, no table (an older Orca), locked, the chat in no room or in more than one. A group
-    whose record can't be read or has another shape is left out: the others still count. One short read-only read;
-    never raises."""
+def member_of(chat, folder=None):
+    """The group room, or the room's thread, whose member chat this is, and the chat's bot, both by id, from
+    orchestration.db; None when that can't be known: no file, no table (an older Orca), locked, the chat in no room or
+    in more than one. A group whose record can't be read or has another shape is left out: the others still count. One
+    short read-only read; never raises."""
     try:
         import sqlite3
         db = Path(folder or data_folder(), "orchestration.db")
@@ -322,16 +322,22 @@ def room_of(chat, folder=None):
         return None
 
 
+def room_of(chat, folder=None):
+    """The id of the room or thread member_of finds, or None."""
+    member = member_of(chat, folder)
+    return member[0] if member else None
+
+
 def places_in_group(chat, group):
-    """The id of the group's room and of its threads, once for each time the chat is a member there. Raises on a group
-    of another shape."""
+    """(room or thread id, bot id) for each time the chat is a member of the group's room or of its threads. Raises on
+    a group of another shape."""
     found, threads = [], group.get("threads", [])
     if not isinstance(threads, list):
         raise ValueError("threads of another shape")
     for place in (group, *threads):
         if not isinstance(place["id"], str) or not place["id"] or not isinstance(place["members"], list):
             raise ValueError("a group of another shape")
-        found += [place["id"]] * [member.get("sessionId") for member in place["members"]].count(chat)
+        found += [(place["id"], member.get("botId")) for member in place["members"] if member.get("sessionId") == chat]
     return found
 
 

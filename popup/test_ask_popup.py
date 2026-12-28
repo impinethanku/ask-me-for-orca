@@ -780,11 +780,38 @@ class OpenChatTests(unittest.TestCase):
         gone = {"ok": False, "error": {"message": "No agent s1"}}
         self.assertEqual(self.open("C:\\work", gone)[0], "No agent s1")
 
+    def test_a_group_room_opens_from_the_orca_that_can(self):
+        def status(version):
+            return {"ok": True, "result": {"runtime": {"appVersion": version}}}
+        member, notices = "bot-group-member-1a2b", [labels["room_open"] for labels in ask_config.LABELS.values()]
+        opened = ["bot", "chats", "open", member, "--bot", "bot-id-1", "--focus"]
+        with patch.object(ask_popup.orca_tab, "member_of",
+                          lambda chat: ("room-1", "bot-id-1") if chat == member else None):
+            for cwd in ("C:\\Users\\me\\.orca\\bots\\nora", "C:\\work", ""):  # Codex and Pi give none.
+                for version in ("1.4.324", "1.4.1000", "1.5.0", "2.0.0-rc.1"):
+                    with self.subTest(version=version, cwd=cwd):
+                        self.assertEqual(self.open(cwd, status(version), sid=member), ("", [["status"], opened]))
+                for old in (status("1.4.323"), status("1.3.999"), status(None), {"ok": True}, {"ok": False}):
+                    with self.subTest(old=old, cwd=cwd):
+                        why, calls = self.open(cwd, old, sid=member)
+                        self.assertIn(why, notices)
+                        self.assertEqual(calls, [["status"]])
+            # A room that did not open is a failure in the panel, not a hint of where to answer.
+            with patch.object(ask_popup, "opens_rooms", lambda: True), \
+                    patch.object(ask_popup.subprocess, "run", side_effect=OSError("no orca")), \
+                    patch.multiple(ask_popup, create=True, mode="plugin", log=lambda _: None):
+                self.assertEqual(plugin_bridge.chat({"chat": member, "cwd": ""}), {"error": "no orca"})
+        with patch.object(ask_popup.orca_tab, "member_of", lambda chat: None):  # The room is gone.
+            why, calls = self.open("", status("1.4.324"), sid=member)
+            self.assertIn(why, notices)
+            self.assertEqual(calls, [])
+
     def test_a_group_room_member_chat_is_left_to_the_room(self):
-        # Orca would open the bot's own chat in place of the room, so no CLI call; the reason goes to the panel.
+        # An older Orca would open the bot's own chat in place of the room; the reason goes to the panel.
         member = "bot-group-member-1a2b"
         for language, reason in (("en", "Open the group room in Orca"), ("ko", "단톡방에서 확인해 주세요")):
             with self.subTest(language=language), \
+                    patch.object(ask_popup, "opens_rooms", lambda: False), \
                     patch.object(ask_config, "load", lambda: (ask_config.default_values() | {"LANGUAGE": language}, None)):
                 for cwd in ("C:\\Users\\me\\.orca\\bots\\nora", "C:\\work", ""):
                     self.assertEqual(self.open(cwd, sid=member), (reason, []))
