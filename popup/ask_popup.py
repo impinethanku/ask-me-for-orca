@@ -504,6 +504,22 @@ def asker(chat):
         return frozenset()
 
 
+ROOM_ORCA = (1, 4, 324)  # The first Orca whose "bot chats open" opens a group room for its member chat.
+
+
+def opens_rooms():
+    """Whether the running Orca is new enough to open a group room (ROOM_ORCA). One call of at most 5 seconds; False
+    when its version can't be told, as an older one would open the bot's own chat instead. Never raises."""
+    try:
+        r = subprocess.run([orca_exe(), "status", "--json"], capture_output=True, timeout=5,
+                           creationflags=NO_WINDOW if os.name == "nt" else 0)
+        version = json.loads(r.stdout.decode("utf-8", "replace"))["result"]["runtime"]["appVersion"]
+        return tuple(map(int, re.match(r"(\d+)\.(\d+)\.(\d+)", version).groups())) >= ROOM_ORCA
+    except Exception as error:
+        log(f"{mode} Orca version not known: {error!r}")
+        return False
+
+
 TERMINAL_CLOSED = ("terminal_exited", "terminal_handle_stale")  # The CLI's error codes for a terminal that is gone.
 
 
@@ -533,10 +549,9 @@ def open_chat(sid, cwd, terminal=""):
             return ""
         if not sid:
             raise OSError("This question did not come from an Orca chat.")
-        if sid.startswith(orca_tab.GROUP_CHAT):
-            # A bot group room's hidden member chat: "bot chats open" opens the bot's own chat instead of the room
-            # (waiting on Orca PR #TBD). The popup window already brought Orca forward. Lift this once Orca opens
-            # the room.
+        if sid.startswith(orca_tab.GROUP_CHAT) and not opens_rooms():
+            # A bot group room's hidden member chat: an older Orca opens the bot's own chat instead of the room. The
+            # popup window already brought Orca forward.
             return ask_config.LABELS[ask_config.load()[0]["LANGUAGE"]]["room_open"]
         if re.search(r"[\\/]\.orca[\\/]bots[\\/][^\\/]", cwd, re.IGNORECASE):
             # A bot's home is a folder workspace, which "worktree activate" refuses. This also reopens a closed chat.
@@ -948,7 +963,7 @@ def popup_spec(cfg, spec, who, color, away=True):
     labels = ask_config.LABELS[cfg["LANGUAGE"]]
     focus = re.sub(r"(?i)\.exe$", "", cfg["FOCUS_APP"].strip())
     if spec.get("view"):
-        # A group room's chat can't be opened yet (open_chat): its button only brings Orca forward, and says so.
+        # An older Orca can't open a group room (open_chat): the button then only brings Orca forward, as it says.
         room = spec.get("room")
         labels = labels | {"skip": labels["open_orca" if room else "go"], "question": labels["room" if room else "view"]}
         if room:
@@ -1249,7 +1264,7 @@ def handle(session_id):
             newline = shown.find("\n")
             shown = "…" + ("\n" + shown[newline + 1:] if 0 <= newline < 400 else shown)
         # A bot group room's member chat runs a reply typed here in that hidden chat only, and the room never sees
-        # it (waiting on Orca PR #TBD): the popup only shows the question. Lift this once Orca posts that reply to
+        # it: the popup only shows the question. Lift this once Orca posts that reply to
         # the room.
         room = os.environ.get("ORCA_AGENT_SESSION_ID", "").removeprefix("orca_session_id:").startswith(orca_tab.GROUP_CHAT)
         got = show({"mode": "text", "text": shown, **({"view": True, "room": True} if room else {})}, session,

@@ -2644,7 +2644,7 @@ test('a popup picked in a list from before the worker started is found in the hi
   const ids = ['1700000000000000001', '1700000000000000002']
   try {
     await worker.request('state')
-    // Written after the list was read, so only the files have them. A group room is answered without running Orca's CLI.
+    // Written after the list was read, so only the files have them. No Orca runs in the test's folder, so a group room can't be opened.
     const entry = { who: 'A', text: 'B?', created: Date.now() / 1000, cwd: '', terminal: '', draft: '' }
     await writeFile(join(history, `${ids[0]}.json`), JSON.stringify({ ...entry, chat: 'bot-group-member-1' }))
     const room: any = await worker.request('chat', { id: ids[0] })
