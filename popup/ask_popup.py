@@ -929,6 +929,41 @@ def save_restore(spec, source):
         return ""
 
 
+def send_to_chat(chat, text):
+    """Put a popup answer in its Orca chat as the user's own message (`orca agent send`). "sent"; "unsent" when it
+    surely did not go; "unknown" when that can't be told, so it must not go a second way."""
+    exe = orca_exe()
+    if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
+        return "unsent"  # cmd.exe would read the text again.
+    # "--text=...": a separate value that starts with "--" would be taken for a flag.
+    command = [exe, "agent", "send", f"--id=orca_session_id:{chat}", f"--text={text}", "--json"]
+    retry = []
+    while True:
+        try:
+            r = subprocess.run(command + retry, capture_output=True, timeout=90,
+                               creationflags=NO_WINDOW if os.name == "nt" else 0)
+        except subprocess.TimeoutExpired:
+            return "unknown"
+        except (OSError, ValueError) as error:  # It never started.
+            log(f"{mode} agent send not run: {error!r}")
+            return "unsent"
+        try:
+            reply = json.loads(r.stdout.decode("utf-8", "replace"))
+            if reply["ok"]:
+                return "sent" if reply["result"]["status"] == "accepted" else "unknown"
+            message = str(reply["error"]["message"])
+            request = (reply["error"].get("data") or {}).get("orchestrationRequestId")
+        except (ValueError, LookupError, TypeError, AttributeError):
+            return "unknown"
+        log(f"{mode} agent send: {message}")
+        if "--retry-request" in message:  # The CLI can't tell whether the host took it.
+            if retry or not request:
+                return "unknown"
+            retry = [f"--retry-request={request}"]  # Only replays that send, never sends twice.
+        else:
+            return "unsent" if not retry or "Nothing was sent" in message else "unknown"
+
+
 def save_late_answer(spec, got):
     answer = got.get("answer")
     if answer is None and not got.get("answers"):
@@ -1279,6 +1314,23 @@ def handle(session_id):
             if no_x11_notice():
                 sys.stdout.write(json.dumps({"systemMessage": no_x11_notice(once=False)}, ensure_ascii=False))
             return 0
+        # Sent from the popup in an Orca chat: it goes in as the user's own message. Claude Code records the exit 2
+        # below as a background task's notice, which the agent must not take as the user's approval.
+        chat = orca_tab.usable(os.environ.get("ORCA_AGENT_SESSION_ID", ""))
+        if chat and not room and not got.get("_board") and str(answer).strip():
+            sent = send_to_chat(chat, str(answer))
+            log(f"{mode} popup answer to the chat: {sent}")
+            if sent == "sent":
+                return 0
+            saved = sent == "unknown" and (got.get("draft") or save_late_answer(
+                {"who": data.get("who") or project_name(), "mode": "text", "text": shown,
+                 "attach_dir": str(ask_config.attach_path(config["ATTACH_DIR"]))}, got))
+            if saved:  # Without the answer itself: it may already be in the chat.
+                sys.stderr.write(f"팝업 답이 이 채팅에 들어갔는지 확인하지 못함. 채팅에 없으면 이 파일을 읽을 것: {saved}"
+                                 if config["LANGUAGE"] == "ko" else
+                                 f"Could not confirm that the popup answer reached this chat. If it is not there, "
+                                 f"read this file: {saved}")
+                return 2
         channel = "보드" if got.get("_board") else "팝업"
         quote = "\n".join("> " + line for line in str(answer).splitlines())
         if config["LANGUAGE"] == "ko":
