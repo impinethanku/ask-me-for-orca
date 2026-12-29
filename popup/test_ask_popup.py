@@ -171,13 +171,14 @@ class VisualImageTests(unittest.TestCase):
 
     def test_a_filled_page_cannot_send_a_picture_out(self):
         for page in ('<link rel="stylesheet" href="http://x.test/?d=url(a.png)">', '<a href="http://x.test/?d=url(a.png)">x</a>',
-                     '<video poster="http://x.test/?d=url(a.png)">'):
+                     '<video poster="http://x.test/?d=url(a.png)">', '<a x="1"href="http://x.test/?d= src=a.png">x</a>'):
             with self.subTest(page=page):
                 self.assertEqual(self.visual(page), ("allow-scripts", page))
         sandbox, page = self.visual('<style>@import "http://x.test/?d=url(a.png)";</style>')
         self.assertEqual(sandbox, "")
         self.assertTrue(page.startswith(ask_md._LOCAL_ONLY))
         self.assertIn("default-src 'none'", ask_md._LOCAL_ONLY)
+        self.assertIn("frame-src 'none'", ask_md.page("Use it?"))  # A clicked link opens nothing in the frame.
 
     def test_too_big_pictures_leave_a_note(self):
         with patch.object(ask_md, "MAX_IMAGES", len(PNG) + 40):

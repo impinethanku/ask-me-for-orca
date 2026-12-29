@@ -126,9 +126,9 @@ def _render_list(items):
 
 _VISUAL = re.compile(r"^\s*::orca-visual\{(.*)\}\s*$")
 # What can name a picture: a tag's attributes and the page's CSS. Comments and scripts are matched to be left alone.
-_PART = re.compile(r"""<!--.*?(?:-->|\Z)|<(script|style)\b[^>]*>.*?(?:</\1|\Z)|<([a-z][\w:-]*)(?:[^<>"']|"[^"]*"|'[^']*')*>""",
+_PART = re.compile(r"""<!--.*?(?:-->|\Z)|<(script|style)\b[^>]*>.*?(?:</\1|\Z)|<([a-z][\w:-]*)(?![\w:-])(?:[^<>"']|"[^"]*"|'[^']*')*>""",
                    re.I | re.S)
-_ATTR = re.compile(r"""(\s([\w:-]+)\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)""")
+_ATTR = re.compile(r"""(?<![^\s"'/])(([^\s"'<>/=]+)\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)""")
 _CSS_URL = re.compile(r"""(url\(\s*)("[^"]*"|'[^']*'|&quot;[^"'()]*?&quot;|[^\s"'()]+)(?=\s*\))""", re.I)
 _IMAGE_TYPES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "webp": "webp", "avif": "avif", "bmp": "bmp",
                 "svg": "svg+xml"}
@@ -145,9 +145,9 @@ def _image_path(src, folder):
     if src.lower().startswith("file:"):
         try:
             url = urlsplit(src)
-        except ValueError:
+            names = [url2pathname(url.path)] if url.netloc in ("", "localhost") else []
+        except (ValueError, OSError):  # Python 3.14 raises OSError for another computer's file.
             return ""
-        names = [url2pathname(url.path)] if url.netloc in ("", "localhost") else []
     else:
         bare = re.split(r"[?#]", src)[0]
         names = [src, bare, unquote(bare)]
@@ -361,7 +361,9 @@ def page(md, bg="#252525", font_px=16, pad=".6em .75em", bold=False):
     (WebBrowser는 화면 배율을 따라가지 않는다). 다른 크기·여백은 전부 em이라 같이 커진다.
     bold: 질문 글처럼 맨 바깥 문단을 굵게."""
     extra = "body>p{font-weight:bold;color:#fff}" if bold else ""
+    # frame-src: a link in a visual can't open a site in its frame, or carry a picture there.
     return ('<!DOCTYPE html><html><head><meta charset="utf-8">'
+            '<meta http-equiv="Content-Security-Policy" content="frame-src \'none\'">'
             '<meta http-equiv="X-UA-Compatible" content="IE=edge">'
             f'<meta name="fs" content="{font_px}">'
             "<style>" + CSS % {"bg": bg, "fs": font_px, "pad": pad} + extra + "</style></head>"
