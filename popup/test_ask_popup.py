@@ -1,8 +1,11 @@
+import base64
+import html
 import json
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -110,6 +113,54 @@ class QuestionTests(unittest.TestCase):
         self.assertEqual(ask_md.plain("one<br>two `<br>`"), "one two <br>")
         self.assertTrue(ask_md.has_blocks("one<br>two"))
         self.assertFalse(ask_md.has_blocks("one two"))
+
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+PNG_URL = "data:image/png;base64," + base64.b64encode(PNG).decode()
+
+
+class VisualImageTests(unittest.TestCase):
+    """A visual names its picture files by path; the popup's frame can't open them, so the page gets them filled in."""
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="ask_visual_"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.chat, self.other = self.root / "chat", self.root / "other"
+        (self.chat / "shots").mkdir(parents=True)
+        self.other.mkdir()
+        for path in (self.chat / "a.png", self.chat / "shots/my shot.png", self.other / "b.png"):
+            path.write_bytes(PNG)
+        env = patch.dict(os.environ, {"ORCA_CHAT_SCRATCH_DIR": str(self.chat)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def visual(self, page):
+        """The visual's sandbox and its page as the frame gets it."""
+        (self.chat / "v.html").write_text(page, encoding="utf-8")
+        out = ask_md.to_html('::orca-visual{file="v.html" title="T"}', "Open it in Orca.")
+        match = re.search(r'<iframe sandbox="([^"]*)" srcdoc="([^"]*)">', out)
+        return (match[1], html.unescape(match[2])) if match else out
+
+    def test_local_pictures_are_filled_in(self):
+        full, url = str(self.other / "b.png"), (self.other / "b.png").as_uri()
+        for name in ("a.png", "./a.png", "a.png?v=2", "shots/my shot.png", "shots/my%20shot.png", full, url):
+            for page in ('<img alt="x" src="%s">', "<img src='%s'>", '<p style="background:url(\'%s\')">'):
+                with self.subTest(name=name, page=page):
+                    self.assertEqual(self.visual(page % name), ("", page % PNG_URL))
+        self.assertEqual(self.visual("<img src=a.png><style>p{background:url(a.png)}</style>"),
+                         ("", f"<img src={PNG_URL}><style>p{{background:url({PNG_URL})}}</style>"))
+
+    def test_other_sources_stay_and_scripts_still_run(self):
+        (self.chat / "notes.txt").write_text("private", encoding="utf-8")
+        for page in ('<img src="gone.png">', '<img src="notes.txt">', '<img src="https://example.com/a.png">',
+                     '<img src="//server/share/a.png">', '<img src="file://server/share/a.png">',
+                     f'<img src="{PNG_URL}">', '<script src="https://cdn.jsdelivr.net/a.js"></script>', "<p>a.png</p>"):
+            with self.subTest(page=page):
+                self.assertEqual(self.visual(page), ("allow-scripts", page))
+
+    def test_too_big_pictures_leave_a_note(self):
+        with patch.object(ask_md, "MAX_IMAGES", len(PNG) + 40):
+            self.assertEqual(self.visual('<img src="a.png">')[0], "")
+            self.assertIn("Open it in Orca.", self.visual('<img src="a.png"><img src="a.png">'))
 
 
 class ConfigTests(unittest.TestCase):

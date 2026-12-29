@@ -3,7 +3,9 @@
 표, 제목, 목록(중첩), 인용, 코드 블록, 구분선, 굵게·기울임·취소선·인라인 코드·링크 글자를 다룬다.
 창(WebBrowser, IE11 엔진)에서 채팅처럼 보이게 하려는 것이라 CommonMark를 다 따르지는 않는다.
 """
+import base64
 import html
+import os
 import re
 import sys
 
@@ -123,12 +125,60 @@ def _render_list(items):
 
 
 _VISUAL = re.compile(r"^\s*::orca-visual\{(.*)\}\s*$")
+_IMAGE = re.compile(r"""((?<![\w-])src\s*=\s*|url\(\s*)(?:"([^"]+)"|'([^']+)'|([^\s"'<>()]+))""", re.I)
+_IMAGE_TYPES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "webp": "webp", "avif": "avif", "bmp": "bmp",
+                "svg": "svg+xml"}
+MAX_IMAGES = 8_000_000  # Bytes of pictures in one visual.
+
+
+def _image_path(src, folder):
+    """The picture file src names: beside the page, or by a full path on this computer. "" if there is none."""
+    from urllib.parse import unquote, urlsplit
+    from urllib.request import url2pathname
+    if src.lower().startswith("file:"):
+        url = urlsplit(src)
+        names = [url2pathname(url.path)] if url.netloc in ("", "localhost") else []
+    else:
+        bare = re.split(r"[?#]", src)[0]
+        names = [src, bare, unquote(bare)]
+    for name in names:
+        if name.startswith(("//", "\\\\")) or name.rpartition(".")[2].lower() not in _IMAGE_TYPES:
+            continue  # A network share, or not a picture.
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def _fill_images(doc, folder):
+    """The page with the picture files it names put in it, as Orca does: the popup's frame can't open files.
+    Gives the page and whether any was filled in. Raises OSError when they are too big together."""
+    filled = {}
+
+    def fill(match):
+        src = html.unescape(match.group(2) or match.group(3) or match.group(4)).strip()
+        if src not in filled:
+            path = _image_path(src, folder)
+            if not path:
+                return match.group(0)
+            with open(path, "rb") as file:
+                data = file.read(MAX_IMAGES + 1)
+            kind = _IMAGE_TYPES[path.rpartition(".")[2].lower()]
+            filled[src] = "data:image/" + kind + ";base64," + base64.b64encode(data).decode()
+        size[0] += len(filled[src]) * 3 // 4
+        if size[0] > MAX_IMAGES:
+            raise OSError("The visual's pictures exceed the size limit")
+        quote = '"' if match.group(2) else "'" if match.group(3) else ""
+        return match.group(1) + quote + filled[src] + quote
+
+    size = [0]
+    return _IMAGE.sub(fill, doc), bool(filled)
 
 
 def _visual(attrs, missing):
     """Orca 채팅의 ::orca-visual{file=... title=...} 그림을 팝업에도 보이게 iframe으로 넣는다.
     파일은 ORCA_CHAT_SCRATCH_DIR, 없으면 orca/chat-scratch/* 중 가장 최근 같은 이름에서 찾는다."""
-    import glob, os
+    import glob
     a = dict(re.findall(r'(\w+)="([^"]*)"', attrs))
     name, title = os.path.basename(a.get("file", "")), a.get("title", "") or a.get("file", "Visual")
     path = ""
@@ -157,7 +207,9 @@ def _visual(attrs, missing):
                 doc = file.read(1_500_001)
             if len(doc) > 1_500_000:
                 raise OSError('Visual exceeds size limit')
-            return ('<div class="vis">' + cap + '<iframe sandbox="allow-scripts" srcdoc="'
+            doc, filled = _fill_images(doc, os.path.dirname(path))
+            # As in Orca, a page with local pictures runs no scripts: one could read them and send them out.
+            return ('<div class="vis">' + cap + '<iframe sandbox="' + ("" if filled else "allow-scripts") + '" srcdoc="'
                     + html.escape(doc, quote=True) + '"></iframe></div>')
         except OSError:
             pass

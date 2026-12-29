@@ -40,7 +40,7 @@ It works with Orca on Windows, macOS and Linux.
 
 - Ask Me checks the end of Claude's reply for a question, in English and Korean.
 - It opens at the end of the reply, where the question is. Long replies show the last 3,000 characters.
-- Tables, lists, code blocks and supported HTML visuals from Orca chats can also be shown.
+- Tables, lists, code blocks and supported HTML visuals from Orca chats can also be shown, with the pictures in them.
 - Images can be PNG, JPG, GIF, WebP or BMP. Paste them or drop them in. If one can't be saved, the popup tells you and keeps your answer.
 
 ## Other agents ask you something

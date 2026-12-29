@@ -320,6 +320,20 @@ class TypingCloseTests(unittest.TestCase):
                         self.assertEqual(set(self.root.glob("draft_*.txt")), drafts_before)
 
     @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
+    def test_a_page_too_long_for_navigate_to_string_opens(self):
+        # Two million bytes of pictures in a visual: more than WebView2's NavigateToString takes.
+        (self.root / "big.png").write_bytes(os.urandom(2_000_000))
+        (self.root / "v.html").write_text('<img src="big.png">', encoding="utf-8")
+        spec = {"mode": "text", "text": 'Use it?\n\n::orca-visual{file="v.html"}',
+                "_test": {"send": True, "answer": "shown", "userDataFolder": str(self.root / "long_page")}}
+        with patch.object(ask_popup, "config", self.cfg, create=True), \
+             patch.object(ask_popup, "data", {"session_id": "long_page", "cwd": str(self.root)}), \
+             patch.dict(os.environ, {"ORCA_CHAT_SCRATCH_DIR": str(self.root)}), \
+             patch.object(ask_popup, "UI", str(self.root / "missing.ps1")):  # No fallback window.
+            with PopupSession("long_page") as session:
+                self.assertEqual(ask_popup.show(spec, session)["answer"], "shown")
+
+    @unittest.skipIf(os.environ.get("ASK_POPUP_HEADLESS") == "1", "Windows GUI")
     def test_board_answer_waits_for_busy_window_to_save_draft(self):
         sid = "busy_board"
         blocked = self.root / "ui_blocked.txt"
