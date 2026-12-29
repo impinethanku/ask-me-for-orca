@@ -281,6 +281,11 @@
  "test_posix.PosixTests.test_x11_window_pid_and_mac_front_app": {
   "windows": "POSIX only"
  },
+ "test_typing_close.TypingCloseTests.test_a_page_too_long_for_navigate_to_string_opens": {
+  "linux": "Windows hook sessions",
+  "mac": "Windows hook sessions",
+  "windows-ci": "GitHub runner has no visible desktop for the popup window (Windows GUI)"
+ },
  "test_typing_close.TypingCloseTests.test_board_answer_saves_draft_with_selection_photo_and_history": {
   "linux": "Windows hook sessions",
   "mac": "Windows hook sessions",

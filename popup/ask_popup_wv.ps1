@@ -468,6 +468,7 @@ function Capture-Then([string]$png, [scriptblock]$after) {
   } catch { Log "capture error: $_"; & $after }
 }
 
+$PAGE_URL = 'https://ask-me.invalid/page.html'
 $wv.add_CoreWebView2InitializationCompleted({
   param($o, $e)
   try {
@@ -480,7 +481,7 @@ $wv.add_CoreWebView2InitializationCompleted({
     $c.Settings.AreBrowserAcceleratorKeysEnabled = $false
     try { $c.Settings.IsNonClientRegionSupportEnabled = $true } catch {}
     $c.add_NewWindowRequested({ param($sx, $a) $a.Handled = $true })
-    $c.add_NavigationStarting({ param($sx, $a) try { if ($a.Uri -match '^(https?|file):') { $a.Cancel = $true } } catch {} })
+    $c.add_NavigationStarting({ param($sx, $a) try { if ($a.Uri -match '^(https?|file):' -and $a.Uri -ne $PAGE_URL) { $a.Cancel = $true } } catch {} })
     $c.add_WebMessageReceived({
       param($sx, $a)
       try {
@@ -573,7 +574,14 @@ $wv.add_CoreWebView2InitializationCompleted({
         elseif (-not $script:result) { $script:failed = $true; $script:why = "nav-failed"; $form.Close() }
       } catch { Log "nav handler error: $_" }
     })
-    $c.NavigateToString([string]$spec.page)
+    if ([Text.Encoding]::UTF8.GetByteCount([string]$spec.page) -le 1500000) { $c.NavigateToString([string]$spec.page) }
+    else {
+      # NavigateToString refuses a page this long (pictures in a visual): serve it from its own folder instead.
+      $dir = [IO.Directory]::CreateDirectory((Join-Path (Split-Path -Parent $SpecPath) 'page')).FullName
+      [IO.File]::WriteAllText((Join-Path $dir 'page.html'), [string]$spec.page, (New-Object Text.UTF8Encoding($false)))
+      $c.SetVirtualHostNameToFolderMapping('ask-me.invalid', $dir, [Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind]::DenyCors)
+      $c.Navigate($PAGE_URL)
+    }
   } catch { Log "init handler error: $_"; $script:failed = $true; $form.Close() }
 })
 
