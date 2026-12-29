@@ -129,7 +129,7 @@ _VISUAL = re.compile(r"^\s*::orca-visual\{(.*)\}\s*$")
 _PART = re.compile(r"""<!--.*?(?:-->|\Z)|<(script|style)\b[^>]*>.*?(?:</\1|\Z)|<([a-z][\w:-]*)(?:[^<>"']|"[^"]*"|'[^']*')*>""",
                    re.I | re.S)
 _ATTR = re.compile(r"""(\s([\w:-]+)\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)""")
-_CSS_URL = re.compile(r"""(url\(\s*)("[^"]*"|'[^']*'|[^\s"'()]+)(?=\s*\))""", re.I)
+_CSS_URL = re.compile(r"""(url\(\s*)("[^"]*"|'[^']*'|&quot;[^"'()]*?&quot;|[^\s"'()]+)(?=\s*\))""", re.I)
 _IMAGE_TYPES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "webp": "webp", "avif": "avif", "bmp": "bmp",
                 "svg": "svg+xml"}
 MAX_IMAGES = 8_000_000  # Bytes of pictures in one visual.
