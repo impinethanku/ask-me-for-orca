@@ -178,7 +178,8 @@ class VisualImageTests(unittest.TestCase):
         self.assertEqual(sandbox, "")
         self.assertTrue(page.startswith(ask_md._LOCAL_ONLY))
         self.assertIn("default-src 'none'", ask_md._LOCAL_ONLY)
-        self.assertIn("frame-src 'none'", ask_md.page("Use it?"))  # A clicked link opens nothing in the frame.
+        ui = Path(ask_md.__file__).with_name("ask_ui.html").read_text(encoding="utf-8")
+        self.assertIn("frame-src 'none'", ui)  # A clicked link opens nothing in the frame.
 
     def test_too_big_pictures_leave_a_note(self):
         with patch.object(ask_md, "MAX_IMAGES", len(PNG) + 40):
