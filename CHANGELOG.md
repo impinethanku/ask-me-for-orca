@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.2
+
+- A line break an agent puts inside a table cell, written `<br>`, now breaks the line in a popup. Before, you saw the letters `<br>`. It works in the rest of a question and in option descriptions too, and stays as written inside code.
+- For a question from a bot group room, **Answer in the app**, **Open Orca** and a row of the recent list now open that room. Before, they only brought Orca forward. This needs Orca 1.4.324 or newer.
+
+Good to know:
+
+- An option's name and a question's short header still show `<br>` as text.
+- A room can't be opened if it was deleted, or if the bot that asked has left it. Orca comes forward and the panel says to open the room.
+- If Orca is still loading its window, it may open the bot's own chat instead of the room.
+
 ## 1.1.1
 
 - A dot next to **Settings** tells you when a newer version is in Orca's marketplace. What changed and **Update** are at the top of the settings.
