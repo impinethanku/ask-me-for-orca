@@ -44,6 +44,7 @@ def _is_sep(line):
 # 눌러 열 수 있게 바꿀 글: 웹 주소, 드라이브 문자로 시작하는 파일 경로(끝의 문장부호는 뺌)
 _END = r"(?=[.,;:!?)\]'\"]*(?:\s|$|<|&lt;|\x00))"
 _URL = re.compile(r"https?://[^\s<>\"'`\x00]+?" + _END)
+_BR = re.compile(r"<br\s*/?>", re.I)      # 표 한 칸 안에서 줄을 바꾸는 표시. 태그 가운데 이것만 받는다
 _PATH = re.compile(r"(?<![\w/])[A-Za-z]:[\\/][^\s<>\"'`|*?\x00]+?" + _END)
 
 
@@ -66,7 +67,7 @@ def inline(t):
         return link(c, h) if (_URL.fullmatch(c) or _PATH.fullmatch(c)) else stash(h)
 
     t = re.sub(r"(`+)(.+?)\1", code, t)
-    t = html.escape(t, quote=False)
+    t = "<br>".join(html.escape(x, quote=False) for x in _BR.split(t))
     t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"[\1]", t)
     t = re.sub(r"\[([^\]]+)\]\(([^)\s]+)[^)]*\)", lambda m: link(m.group(2), m.group(1)), t)
     t = _URL.sub(lambda m: link(m.group(0), m.group(0)), t)
@@ -82,7 +83,7 @@ def inline(t):
 
 def plain(t):
     """라벨처럼 HTML을 못 쓰는 곳: 마크다운 기호만 걷어낸다."""
-    t = re.sub(r"(`+)(.+?)\1", r"\2", t)
+    t = re.sub(r"(`+)(.+?)\1|" + _BR.pattern, lambda m: m.group(2) or " ", t, flags=re.I)
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
     t = re.sub(r"\*\*(.+?)\*\*", r"\1", t)
     t = re.sub(r"(?<![\w])__(.+?)__(?![\w])", r"\1", t)
@@ -169,7 +170,7 @@ def to_html(md, missing_visual="Open the visual in Orca."):
 
     def flush():
         if para:
-            out.append("<p>" + "<br>".join(inline(x.strip()) for x in para) + "</p>")
+            out.append("<p>" + "<br>".join(inline(x.strip()).removesuffix("<br>") for x in para) + "</p>")
             para.clear()
 
     while i < n:
