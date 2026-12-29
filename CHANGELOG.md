@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.3
+
+- A visual that uses picture files from your computer now shows them in a popup. Before, you saw broken pictures, although the same visual looked right in the Orca chat.
+- A visual with large pictures, or a very long one, now opens in the Windows popup too.
+- Links and page refreshes inside a visual can't open a website in the popup.
+
+Good to know:
+
+- A visual with local pictures runs no scripts in the popup and loads nothing from the internet. Open it in Orca if you need its buttons or charts.
+- If the pictures are over 8 MB in total, the popup says to open the visual in Orca.
+- On Windows, clicking a web link inside a visual leaves a blocked page in its place. You can still answer.
+- A picture whose path a script builds, or an SVG that picks one part with `#name`, may not look right.
+
 ## 1.1.2
 
 - A line break an agent puts inside a table cell, written `<br>`, now breaks the line in a popup. Before, you saw the letters `<br>`. It works in the rest of a question and in option descriptions too, and stays as written inside code.
