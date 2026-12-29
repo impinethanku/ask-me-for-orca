@@ -101,6 +101,16 @@ class QuestionTests(unittest.TestCase):
         self.assertIn('data-open="https://example.com/a"', html)
         self.assertNotIn("<script>", html)
 
+    def test_br_breaks_the_line_and_stays_text_in_code(self):
+        html = ask_md.to_html("| A | B |\n| -- | -- |\n| **one** ([open](https://example.com/a))<br>C:\\a.txt<BR />two | `<br>` |")
+        self.assertIn('>open</a>)<br><a class="a" href="#" data-open="C:\\a.txt">C:\\a.txt</a><br>two</td>', html)
+        self.assertIn("<code>&lt;br&gt;</code>", html)
+        self.assertEqual(ask_md.to_html("one<br>\ntwo<br><br>three"), "<p>one<br>two<br><br>three</p>")
+        self.assertIn("&lt;br onclick=x&gt;", ask_md.inline("<br onclick=x>"))
+        self.assertEqual(ask_md.plain("one<br>two `<br>`"), "one two <br>")
+        self.assertTrue(ask_md.has_blocks("one<br>two"))
+        self.assertFalse(ask_md.has_blocks("one two"))
+
 
 class ConfigTests(unittest.TestCase):
     def test_defaults_and_local_file(self):

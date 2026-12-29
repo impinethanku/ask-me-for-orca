@@ -66,6 +66,7 @@
  "test_ask_popup.PopupPageTests.test_both_languages_have_the_same_labels",
  "test_ask_popup.PopupPageTests.test_the_page_knows_when_the_popup_closes",
  "test_ask_popup.PreviewTests.test_a_second_preview_does_not_open",
+ "test_ask_popup.QuestionTests.test_br_breaks_the_line_and_stays_text_in_code",
  "test_ask_popup.QuestionTests.test_chat_markdown_and_escaped_links",
  "test_ask_popup.QuestionTests.test_classification",
  "test_ask_popup.RestoreTests.test_a_record_that_cannot_be_read_stops_the_removal",
