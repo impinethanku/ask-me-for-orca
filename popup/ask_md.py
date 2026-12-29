@@ -125,10 +125,17 @@ def _render_list(items):
 
 
 _VISUAL = re.compile(r"^\s*::orca-visual\{(.*)\}\s*$")
-_IMAGE = re.compile(r"""((?<![\w-])src\s*=\s*|url\(\s*)(?:"([^"]+)"|'([^']+)'|([^\s"'<>()]+))""", re.I)
+# What can name a picture: a tag's attributes and the page's CSS. Comments and scripts are matched to be left alone.
+_PART = re.compile(r"""<!--.*?(?:-->|\Z)|<(script|style)\b[^>]*>.*?(?:</\1|\Z)|<([a-z][\w:-]*)(?:[^<>"']|"[^"]*"|'[^']*')*>""",
+                   re.I | re.S)
+_ATTR = re.compile(r"""(\s([\w:-]+)\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)""")
+_CSS_URL = re.compile(r"""(url\(\s*)("[^"]*"|'[^']*'|[^\s"'()]+)(?=\s*\))""", re.I)
 _IMAGE_TYPES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "webp": "webp", "avif": "avif", "bmp": "bmp",
                 "svg": "svg+xml"}
 MAX_IMAGES = 8_000_000  # Bytes of pictures in one visual.
+# A page with local pictures gets nothing from outside and runs no scripts, so it can't send a picture anywhere.
+_LOCAL_ONLY = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; "
+               "style-src 'unsafe-inline'; font-src data:\">")
 
 
 def _image_path(src, folder):
@@ -136,13 +143,16 @@ def _image_path(src, folder):
     from urllib.parse import unquote, urlsplit
     from urllib.request import url2pathname
     if src.lower().startswith("file:"):
-        url = urlsplit(src)
+        try:
+            url = urlsplit(src)
+        except ValueError:
+            return ""
         names = [url2pathname(url.path)] if url.netloc in ("", "localhost") else []
     else:
         bare = re.split(r"[?#]", src)[0]
         names = [src, bare, unquote(bare)]
     for name in names:
-        if name.startswith(("//", "\\\\")) or name.rpartition(".")[2].lower() not in _IMAGE_TYPES:
+        if name.replace("\\", "/").startswith("//") or name.rpartition(".")[2].lower() not in _IMAGE_TYPES:
             continue  # A network share, or not a picture.
         path = os.path.join(folder, name)
         if os.path.isfile(path):
@@ -153,26 +163,42 @@ def _image_path(src, folder):
 def _fill_images(doc, folder):
     """The page with the picture files it names put in it, as Orca does: the popup's frame can't open files.
     Gives the page and whether any was filled in. Raises OSError when they are too big together."""
-    filled = {}
+    urls, size = {}, [0]
 
-    def fill(match):
-        src = html.unescape(match.group(2) or match.group(3) or match.group(4)).strip()
-        if src not in filled:
+    def value(match):
+        text = match.group(match.lastindex)
+        quote = text[0] if text[0] in "\"'" else ""
+        src = html.unescape(text).strip("\"' \t\r\n")  # In a style attribute the quotes can be &quot;.
+        if src not in urls:
             path = _image_path(src, folder)
             if not path:
                 return match.group(0)
             with open(path, "rb") as file:
                 data = file.read(MAX_IMAGES + 1)
             kind = _IMAGE_TYPES[path.rpartition(".")[2].lower()]
-            filled[src] = "data:image/" + kind + ";base64," + base64.b64encode(data).decode()
-        size[0] += len(filled[src]) * 3 // 4
+            urls[src] = "data:image/" + kind + ";base64," + base64.b64encode(data).decode()
+        size[0] += len(urls[src]) * 3 // 4
         if size[0] > MAX_IMAGES:
             raise OSError("The visual's pictures exceed the size limit")
-        quote = '"' if match.group(2) else "'" if match.group(3) else ""
-        return match.group(1) + quote + filled[src] + quote
+        return match.group(1) + quote + urls[src] + quote
 
-    size = [0]
-    return _IMAGE.sub(fill, doc), bool(filled)
+    def part(match):
+        block, tag = (match.group(1) or "").lower(), (match.group(2) or "").lower()
+
+        def attribute(found):
+            name = found.group(2).lower()
+            if name == "style":
+                return found.group(1) + _CSS_URL.sub(value, found.group(3))
+            if name in ("src", "poster", "background") or tag == "image" and name in ("href", "xlink:href"):
+                return value(found)
+            return found.group(0)
+
+        if block == "style":
+            return _CSS_URL.sub(value, match.group(0))
+        return _ATTR.sub(attribute, match.group(0)) if tag else match.group(0)
+
+    doc = _PART.sub(part, doc)
+    return (_LOCAL_ONLY + doc, True) if urls else (doc, False)
 
 
 def _visual(attrs, missing):
@@ -208,7 +234,6 @@ def _visual(attrs, missing):
             if len(doc) > 1_500_000:
                 raise OSError('Visual exceeds size limit')
             doc, filled = _fill_images(doc, os.path.dirname(path))
-            # As in Orca, a page with local pictures runs no scripts: one could read them and send them out.
             return ('<div class="vis">' + cap + '<iframe sandbox="' + ("" if filled else "allow-scripts") + '" srcdoc="'
                     + html.escape(doc, quote=True) + '"></iframe></div>')
         except OSError:

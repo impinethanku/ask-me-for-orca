@@ -574,7 +574,7 @@ $wv.add_CoreWebView2InitializationCompleted({
         elseif (-not $script:result) { $script:failed = $true; $script:why = "nav-failed"; $form.Close() }
       } catch { Log "nav handler error: $_" }
     })
-    if (([string]$spec.page).Length -le 1000000) { $c.NavigateToString([string]$spec.page) }
+    if ([Text.Encoding]::UTF8.GetByteCount([string]$spec.page) -le 1500000) { $c.NavigateToString([string]$spec.page) }
     else {
       # NavigateToString refuses a page this long (pictures in a visual): serve it from its own folder instead.
       $dir = [IO.Directory]::CreateDirectory((Join-Path (Split-Path -Parent $SpecPath) 'page')).FullName

@@ -81,6 +81,8 @@
  "test_ask_popup.SkipFolderTests.test_full_paths_skip_the_folder_and_below_and_parts_match_anywhere",
  "test_ask_popup.SkipWordTests.test_the_switch_and_the_words_are_saved_together",
  "test_ask_popup.SkipWordTests.test_words_match_without_case",
+ "test_ask_popup.VisualImageTests.test_a_filled_page_cannot_send_a_picture_out",
+ "test_ask_popup.VisualImageTests.test_a_network_share_is_never_opened",
  "test_ask_popup.VisualImageTests.test_local_pictures_are_filled_in",
  "test_ask_popup.VisualImageTests.test_other_sources_stay_and_scripts_still_run",
  "test_ask_popup.VisualImageTests.test_too_big_pictures_leave_a_note",
