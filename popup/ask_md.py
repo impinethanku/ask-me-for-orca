@@ -95,7 +95,7 @@ def plain(t):
 def has_blocks(t):
     """줄바꿈·표·목록·제목·코드 블록이 있어 라벨로는 모양이 안 나오는 글인지."""
     lines = t.strip().splitlines()
-    if len(lines) > 1:
+    if len(lines) > 1 or _BR.search(t):
         return True
     return bool(lines and (_HEAD.match(lines[0]) or _LIST.match(lines[0]) or _QUOTE.match(lines[0])))
 

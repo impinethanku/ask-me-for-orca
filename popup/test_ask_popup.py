@@ -108,6 +108,8 @@ class QuestionTests(unittest.TestCase):
         self.assertEqual(ask_md.to_html("one<br>\ntwo<br><br>three"), "<p>one<br>two<br><br>three</p>")
         self.assertIn("&lt;br onclick=x&gt;", ask_md.inline("<br onclick=x>"))
         self.assertEqual(ask_md.plain("one<br>two `<br>`"), "one two <br>")
+        self.assertTrue(ask_md.has_blocks("one<br>two"))
+        self.assertFalse(ask_md.has_blocks("one two"))
 
 
 class ConfigTests(unittest.TestCase):
