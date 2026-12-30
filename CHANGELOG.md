@@ -6,7 +6,8 @@
 
 Good to know:
 
-- If Windows keeps the popup behind another window, click it once more before you type.
+- Windows can sometimes refuse to hand the keyboard to the popup. If what you type doesn't show up in it, click the popup again.
+- If Orca doesn't come forward after you choose **Answer in the app**, open it yourself. Your question is waiting there.
 
 ## 1.1.4
 
