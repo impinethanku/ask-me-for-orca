@@ -83,7 +83,6 @@ public class W32 {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool f);
-  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte sc, uint f, UIntPtr x);
   [StructLayout(LayoutKind.Sequential)] struct LII { public uint cbSize; public uint dwTime; }
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII p);
   public static double IdleSec() {
@@ -94,9 +93,8 @@ public class W32 {
   public static void KeepTop(IntPtr h) { SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0013); }
   public static void Drag(IntPtr h) { ReleaseCapture(); SendMessage(h, 0xA1, new IntPtr(2), IntPtr.Zero); }
   // 창을 맨 앞(키보드 받는 창)으로. Windows 전경 잠금 때문에 SetForegroundWindow만으로는 거부될 수 있어
-  // 1) 그냥 2) 지금 맨 앞 창의 입력 큐에 붙어서(AttachThreadInput) 3) Alt를 눌렀다 떼며 순서로 해 본다.
-  public static string ForceForeground(IntPtr h) { return ForceForeground(h, true); }
-  public static string ForceForeground(IntPtr h, bool allowAlt) {
+  // 1) 그냥 2) 지금 맨 앞 창의 입력 큐에 붙어서(AttachThreadInput) 순서로 해 보고, 안 되면 그대로 둔다. 키를 누른 척하지 않는다.
+  public static string ForceForeground(IntPtr h) {
     if (h == IntPtr.Zero) return "no-window";
     if (IsIconic(h)) ShowWindow(h, 9);
     if (GetForegroundWindow() == h) return "already";
@@ -107,12 +105,7 @@ public class W32 {
     bool att = fgT != 0 && fgT != me && AttachThreadInput(me, fgT, true);
     try { BringWindowToTop(h); SetForegroundWindow(h); }
     finally { if (att) AttachThreadInput(me, fgT, false); }
-    if (GetForegroundWindow() == h) return "attach";
-    if (!allowAlt) return "denied(no-alt)";
-    keybd_event(0x12, 0, 0, UIntPtr.Zero);
-    try { SetForegroundWindow(h); }
-    finally { keybd_event(0x12, 0, 2, UIntPtr.Zero); }
-    return GetForegroundWindow() == h ? "alt" : "denied";
+    return GetForegroundWindow() == h ? "attach" : "denied";
   }
   public static string RaiseApp(string name) {
     if (String.IsNullOrEmpty(name)) return "off";
