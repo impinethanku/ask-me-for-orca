@@ -25,6 +25,7 @@ import live
 import plugin_bridge
 import manage_hooks
 import opencode
+import orca_tab
 try:
     import lifecycle
 except ImportError:  # v0.1.0 has no such module.
@@ -32,6 +33,9 @@ except ImportError:  # v0.1.0 has no such module.
 from popup_session import PopupSession
 
 WINDOWS = os.name == "nt"
+
+# Run from an Orca chat, a test's popup answer would be sent into that chat.
+os.environ.pop("ORCA_AGENT_SESSION_ID", None)
 
 # Tests never write the record files of the folder they run from.
 _RECORDS = tempfile.mkdtemp(prefix="ask_popup_test_")
@@ -452,6 +456,241 @@ class SessionTests(unittest.TestCase):
                 with redirect_stderr(output):
                     self.assertEqual(ask_popup.handle(session_id), 2)
         self.assertIn("> Popup reply:\n> Yes\n> Keep it.", output.getvalue())
+
+
+class PopupReplyTests(unittest.TestCase):
+    """A popup answer goes into its Orca chat as the user's own message; else the old exit 2."""
+    CHAT = "chat-1234"
+    QUESTION = "Keep the source?"
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.sid = uuid4().hex
+        self.calls = []
+        self.results = []
+        self.config = json.loads(ask_config.DEFAULTS.read_text(encoding="utf-8"))
+        self.config.update(LANGUAGE="en", ATTACH_DIR=self.directory.name, BOARD_SYNC=False)
+
+    def fake_run(self, command, **kwargs):
+        self.calls.append((command, kwargs))
+        result = self.results.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        out = result if isinstance(result, str) else json.dumps(result)
+        kwargs["stdout"].write(out.encode("utf-8"))
+        return subprocess.CompletedProcess(command, 0)
+
+    ACCEPTED = {"ok": True, "result": {"status": "accepted"}}
+
+    @staticmethod
+    def failed(message, request=None):
+        return {"ok": False, "error": {"code": "x", "message": message,
+                                       "data": {"orchestrationRequestId": request} if request else None}}
+
+    MAYBE = "Lost. The message may have been accepted. Rerun the exact command with `--retry-request req-1`."
+
+    def stop(self, got, results=(), chat=CHAT, exe="orca", runs="itself"):
+        """runs: the Claude session Orca records for the chat; by default the one that asked."""
+        self.results = list(results)
+        record = self.sid if runs == "itself" else runs
+        env = {"ORCA_CLI_COMMAND": exe}
+        if chat:
+            env["ORCA_AGENT_SESSION_ID"] = chat
+        err = io.StringIO()
+        with patch.dict(os.environ, env), \
+                patch.multiple(ask_popup, create=True, config=self.config, mode="stop",
+                               data={"last_assistant_message": self.QUESTION, "session_id": self.sid, "cwd": ""},
+                               BS=str(Path(self.directory.name, "sent.json"))), \
+                patch.object(ask_popup, "show", return_value=got), \
+                patch.object(ask_popup, "board_clear"), \
+                patch.object(ask_popup.subprocess, "run", self.fake_run), \
+                patch.object(ask_popup.orca_tab, "claude_session", return_value=record, create=True), \
+                redirect_stderr(err), redirect_stdout(io.StringIO()):
+            code = ask_popup.handle(self.sid)
+        return code, err.getvalue()
+
+    def assert_old_way(self, result, answer="Yes"):
+        code, err = result
+        self.assertEqual(code, 2)
+        self.assertIn(f"The user answered in the popup: {answer}", err)
+
+    def test_the_answer_is_sent_as_written(self):
+        for answer in ("Yes", 'say "no" and \'yes\'', "`cmd` $HOME %PATH% & | ^ !x!", "one\ntwo\r\n\r\nthree",
+                       "네, 그대로 두세요 🙂", "-n", "--help", "--now", "a=b", "trailing\\", "  spaced  ",
+                       "look\r\n\r\nAttached: C:\\a b\\shot_1.png"):
+            with self.subTest(answer=answer):
+                self.calls = []
+                self.assertEqual(self.stop({"answer": answer}, [self.ACCEPTED]), (0, ""))
+                (command, kwargs), = self.calls
+                self.assertEqual(command, ["orca", "agent", "send", f"--id=orca_session_id:{self.CHAT}",
+                                           f"--text={answer}", "--json"])
+                self.assertFalse(kwargs.get("shell"))
+
+    def test_prefixed_chat_id(self):
+        self.stop({"answer": "Yes"}, [self.ACCEPTED], chat=f"orca_session_id:{self.CHAT}")
+        self.assertIn(f"--id=orca_session_id:{self.CHAT}", self.calls[0][0])
+
+    def test_outside_orca_keeps_the_old_way(self):
+        self.assert_old_way(self.stop({"answer": "Yes"}, chat=""))
+        self.assertEqual(self.calls, [])
+
+    def test_board_answer_and_board_resend_keep_the_old_way(self):
+        code, err = self.stop({"answer": "Yes", "_board": True})
+        self.assertEqual(code, 2)
+        with patch.object(ask_popup, "board_resend", return_value="again"):
+            self.assertEqual(self.stop(None)[0], 2)
+        self.assertEqual(self.calls, [])
+
+    def test_group_room_is_never_sent_to(self):
+        self.assert_old_way(self.stop({"answer": "Yes"}, chat="bot-group-member-1"))
+        self.assertEqual(self.calls, [])
+
+    def test_no_answer_sends_nothing(self):
+        for got in (None, {}, {"answer": ""}, {"skip": True}, {"closed": True}, {"draft": "C:/d.txt"}):
+            with self.subTest(got=got):
+                self.assertEqual(self.stop(got), (0, ""))
+        self.assert_old_way(self.stop({"answer": " \n "}), " \n ")  # A blank answer is not a chat message.
+        self.assertEqual(self.calls, [])
+
+    def test_refused_or_unreachable_keeps_the_old_way(self):
+        for result in (self.failed("Terminal agents are refused. Nothing was sent."),
+                       self.failed("Orca is not running."), FileNotFoundError("orca")):
+            with self.subTest(result=result):
+                self.calls = []
+                self.assert_old_way(self.stop({"answer": "Yes"}, [result]))
+                self.assertEqual(len(self.calls), 1)
+
+    @unittest.skipUnless(WINDOWS, "Windows only")
+    def test_a_cmd_script_is_not_given_the_text(self):
+        self.assert_old_way(self.stop({"answer": "a & b"}, exe="C:/x/orca.cmd"), "a & b")
+        self.assertEqual(self.calls, [])
+
+    def test_the_time_limit_holds_while_a_child_keeps_the_output(self):
+        """The stand-in for orca (a script named "agent") leaves a process that holds its output for 9 seconds."""
+        Path(self.directory.name, "agent").write_text(
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(9)'], stdout=sys.stdout, cwd=sys.prefix)\n"
+            "time.sleep(9)\n", encoding="utf-8")
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.directory.name)
+        start = time.monotonic()
+        with patch.multiple(ask_popup, create=True, SEND_SECONDS=1, mode="stop"), \
+                patch.object(ask_popup, "orca_exe", return_value=sys.executable):
+            self.assertEqual(ask_popup.send_to_chat(self.CHAT, "Yes"), "unknown")
+        self.assertLess(time.monotonic() - start, 7)
+        os.chdir(before)
+
+    def test_lost_reply_is_replayed_not_resent(self):
+        self.assertEqual(self.stop({"answer": "Yes"}, [self.failed(self.MAYBE, "req-1"), self.ACCEPTED]), (0, ""))
+        first, second = (command for command, _ in self.calls)
+        self.assertEqual(second, first + ["--retry-request=req-1"])
+
+    def test_replay_saying_nothing_was_sent_keeps_the_old_way(self):
+        self.assert_old_way(self.stop({"answer": "Yes"}, [
+            self.failed(self.MAYBE, "req-1"), self.failed("Busy. Nothing was sent.")]))
+
+    def test_unknown_outcome_is_saved_and_not_delivered_twice(self):
+        timeout = subprocess.TimeoutExpired("orca", 90)
+        for results in ([timeout], ["garbage"], [{"ok": True, "result": {}}],
+                        [self.failed(self.MAYBE, "req-1"), timeout],
+                        [self.failed(self.MAYBE, "req-1"), self.failed("No receipt for req-1.")],
+                        [self.failed(self.MAYBE, "req-1"), self.failed(self.MAYBE, "req-1")]):
+            with self.subTest(results=results):
+                self.calls = []
+                for old in Path(self.directory.name).glob("draft_*.txt"):
+                    old.unlink()
+                count = len(results)
+                code, err = self.stop({"answer": "Secret answer"}, results)
+                self.assertEqual((code, len(self.calls)), (2, count))
+                saved, = Path(self.directory.name).glob("draft_*.txt")
+                self.assertIn("Secret answer", saved.read_text(encoding="utf-8-sig"))
+                self.assertIn(str(saved), err)
+                self.assertNotIn("Secret answer", err)
+
+    def test_unknown_outcome_without_a_file_gives_the_answer_the_old_way(self):
+        with patch.object(ask_popup, "save_late_answer", return_value=""):
+            self.assert_old_way(self.stop({"answer": "Yes"}, [subprocess.TimeoutExpired("orca", 90)]))
+
+    def test_a_child_claude_or_an_unknown_record_keeps_the_old_way(self):
+        """A child claude inherits the chat's id but has its own session."""
+        for runs in (uuid4().hex, None, ""):
+            with self.subTest(runs=runs):
+                self.assert_old_way(self.stop({"answer": "Yes"}, runs=runs))
+        self.assertEqual(self.calls, [])
+
+    def drafts(self):
+        return [path.read_text(encoding="utf-8-sig") for path in Path(self.directory.name).glob("draft_*.txt")]
+
+    def test_the_answer_is_on_disk_while_it_is_being_sent(self):
+        """The hook's time limit can end it mid-send."""
+        for result, left in ((self.ACCEPTED, 0), (self.failed("Refused. Nothing was sent."), 0),
+                             (KeyboardInterrupt(), 1)):
+            with self.subTest(result=result):
+                during = []
+                run = self.fake_run
+
+                def look(command, **kwargs):
+                    during.extend(self.drafts())
+                    return run(command, **kwargs)
+
+                with patch.object(self, "fake_run", look):
+                    try:
+                        self.stop({"answer": "Keep me"}, [result])
+                    except KeyboardInterrupt:  # Stands for the hook being killed.
+                        pass
+                self.assertEqual((len(during), len(self.drafts())), (1, left))
+                self.assertIn("Keep me", during[0])
+
+    def test_a_draft_saved_before_is_not_removed(self):
+        draft = Path(self.directory.name, "draft_earlier.txt")
+        draft.write_text("earlier", encoding="utf-8")
+        self.assertEqual(self.stop({"answer": "Yes", "draft": str(draft)}, [self.ACCEPTED]), (0, ""))
+        self.assertEqual(self.drafts(), ["earlier"])
+
+    def test_the_session_orca_records_for_a_chat(self):
+        import sqlite3
+        folder = Path(self.directory.name, "orca")
+        folder.mkdir()
+        self.assertIsNone(orca_tab.claude_session("a", folder))  # No file.
+        connection = sqlite3.connect(folder / "agent-session-domain.db")
+        self.addCleanup(connection.close)
+        self.assertIsNone(orca_tab.claude_session("a", folder))  # No table.
+        connection.execute("CREATE TABLE agent_session_records (session_id TEXT, adopted_native_id TEXT)")
+        connection.execute("INSERT INTO agent_session_records VALUES ('a', 'claude-1'), ('b', NULL)")
+        connection.commit()
+        self.assertEqual(orca_tab.claude_session("a", folder), "claude-1")
+        for chat in ("b", "c"):
+            self.assertIsNone(orca_tab.claude_session(chat, folder))
+        connection.close()
+
+    def test_the_sent_message_close_hook_leaves_other_chats_alone(self):
+        """The message runs this chat's UserPromptSubmit close hook, during the send or after it."""
+        other = uuid4().hex
+        spec = {"mode": "text", "text": "Other?"}
+        live.put(other, spec, "Bot")
+        self.addCleanup(live.remove, other)
+        before = live.path(other, "json").read_bytes()
+
+        def close():
+            with patch.multiple(ask_popup, create=True, config=self.config, mode="close",
+                                data={"hook_event_name": "UserPromptSubmit"}), \
+                    patch.object(ask_popup, "board_clear"):
+                self.assertEqual(ask_popup.handle(self.sid), 0)
+
+        with PopupSession(other) as open_popup:
+            run = self.fake_run
+
+            def run_and_close(command, **kwargs):
+                close()
+                return run(command, **kwargs)
+
+            with patch.object(self, "fake_run", run_and_close):
+                self.assertEqual(self.stop({"answer": "Yes"}, [self.ACCEPTED]), (0, ""))
+            close()
+            self.assertFalse(open_popup.cancelled())
+        self.assertEqual(live.path(other, "json").read_bytes(), before)
 
 
 class FakeWindow:
