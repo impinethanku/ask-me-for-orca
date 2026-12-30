@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.4
+
+- In an Orca chat, what you send from a reply popup now goes in as your own message, the same as if you had typed it there. Before, it was marked as not coming from you, so Claude could ask for your approval again.
+- If Ask Me can't confirm that your answer arrived, it isn't sent twice. Claude gets the path of a saved copy instead.
+
+Good to know:
+
+- In bot group rooms, and in terminals outside an Orca chat, a popup answer still arrives the old way.
+- Claude can't tell a popup answer from one you typed in the chat.
+
 ## 1.1.3
 
 - A visual that uses picture files from your computer now shows them in a popup. Before, you saw broken pictures, although the same visual looked right in the Orca chat.
