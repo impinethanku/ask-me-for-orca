@@ -299,5 +299,17 @@ class PopupPlaceTests(unittest.TestCase):
             self.assertFalse(marker.exists(), "The closed window kept its reservation")
 
 
+class NoFakeInputTests(unittest.TestCase):
+    def test_popup_never_presses_keys_or_mouse(self):
+        """A faked key or click lands in whatever app the user is working in."""
+        for path in sorted(PLACE.parent.iterdir()):
+            if path.suffix not in (".ps1", ".py", ".js", ".html") or path.name.startswith("test_"):
+                continue
+            with self.subTest(path.name):
+                self.assertNotRegex(path.read_text(encoding="utf-8-sig"),
+                                    r"(?i)keybd_event|mouse_event|SendInput|SendKeys|SetCursorPos|CGEventPost"
+                                    r"|xdotool\W+(key|type|click|mouse)")
+
+
 if __name__ == "__main__":
     unittest.main()

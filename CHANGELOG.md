@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.5
+
+- On Windows, the popup no longer presses the Alt key to bring itself, or Orca, to the front. That key press could reach the app you were working in and open a menu or upset what you were typing.
+
+Good to know:
+
+- Windows can sometimes refuse to hand the keyboard to the popup. If what you type doesn't show up in it, click the popup again.
+- If Orca doesn't come forward after you choose **Answer in the app**, open it yourself. Your question is waiting there.
+
 ## 1.1.4
 
 - In an Orca chat, what you send from a reply popup now goes in as your own message, the same as if you had typed it there. Before, it was marked as not coming from you, so Claude could ask for your approval again.

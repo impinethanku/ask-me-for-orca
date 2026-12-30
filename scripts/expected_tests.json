@@ -258,6 +258,7 @@
  "test_popup_mac.MacPopupTests.test_popups_stack_and_a_full_stack_folds",
  "test_popup_mac.MacPopupTests.test_sends_the_choice_the_note_and_the_image",
  "test_popup_mac.MacPopupTests.test_time_out_board_answer_and_a_gone_hook_keep_the_draft",
+ "test_popup_place.NoFakeInputTests.test_popup_never_presses_keys_or_mouse",
  "test_popup_place.PopupPlaceTests.test_busy_lock_shows_the_question_without_writing",
  "test_popup_place.PopupPlaceTests.test_dead_live_record_does_not_take_space",
  "test_popup_place.PopupPlaceTests.test_fallback_test_window_records_its_offscreen_slot",
