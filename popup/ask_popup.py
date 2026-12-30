@@ -929,6 +929,9 @@ def save_restore(spec, source):
         return ""
 
 
+SEND_SECONDS = 90
+
+
 def send_to_chat(chat, text):
     """Put a popup answer in its Orca chat as the user's own message (`orca agent send`). "sent"; "unsent" when it
     surely did not go; "unknown" when that can't be told, so it must not go a second way."""
@@ -940,15 +943,19 @@ def send_to_chat(chat, text):
     retry = []
     while True:
         try:
-            r = subprocess.run(command + retry, capture_output=True, timeout=90,
-                               creationflags=NO_WINDOW if os.name == "nt" else 0)
+            # A file, not a pipe: on Windows the time limit would wait for every process still holding the pipe.
+            with tempfile.TemporaryFile() as out:
+                subprocess.run(command + retry, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
+                               timeout=SEND_SECONDS, creationflags=NO_WINDOW if os.name == "nt" else 0)
+                out.seek(0)
+                output = out.read()
         except subprocess.TimeoutExpired:
             return "unknown"
         except (OSError, ValueError) as error:  # It never started.
             log(f"{mode} agent send not run: {error!r}")
             return "unsent"
         try:
-            reply = json.loads(r.stdout.decode("utf-8", "replace"))
+            reply = json.loads(output.decode("utf-8", "replace"))
             if reply["ok"]:
                 return "sent" if reply["result"]["status"] == "accepted" else "unknown"
             message = str(reply["error"]["message"])

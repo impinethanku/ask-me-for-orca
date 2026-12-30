@@ -478,7 +478,8 @@ class PopupReplyTests(unittest.TestCase):
         if isinstance(result, BaseException):
             raise result
         out = result if isinstance(result, str) else json.dumps(result)
-        return subprocess.CompletedProcess(command, 0, out.encode("utf-8"), b"")
+        kwargs["stdout"].write(out.encode("utf-8"))
+        return subprocess.CompletedProcess(command, 0)
 
     ACCEPTED = {"ok": True, "result": {"status": "accepted"}}
 
@@ -560,10 +561,26 @@ class PopupReplyTests(unittest.TestCase):
                 self.assert_old_way(self.stop({"answer": "Yes"}, [result]))
                 self.assertEqual(len(self.calls), 1)
 
+    @unittest.skipUnless(WINDOWS, "Windows only")
     def test_a_cmd_script_is_not_given_the_text(self):
-        if WINDOWS:
-            self.assert_old_way(self.stop({"answer": "a & b"}, exe="C:/x/orca.cmd"), "a & b")
-            self.assertEqual(self.calls, [])
+        self.assert_old_way(self.stop({"answer": "a & b"}, exe="C:/x/orca.cmd"), "a & b")
+        self.assertEqual(self.calls, [])
+
+    def test_the_time_limit_holds_while_a_child_keeps_the_output(self):
+        """The stand-in for orca (a script named "agent") leaves a process that holds its output for 9 seconds."""
+        Path(self.directory.name, "agent").write_text(
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(9)'], stdout=sys.stdout, cwd=sys.prefix)\n"
+            "time.sleep(9)\n", encoding="utf-8")
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.directory.name)
+        start = time.monotonic()
+        with patch.multiple(ask_popup, create=True, SEND_SECONDS=1, mode="stop"), \
+                patch.object(ask_popup, "orca_exe", return_value=sys.executable):
+            self.assertEqual(ask_popup.send_to_chat(self.CHAT, "Yes"), "unknown")
+        self.assertLess(time.monotonic() - start, 7)
+        os.chdir(before)
 
     def test_lost_reply_is_replayed_not_resent(self):
         self.assertEqual(self.stop({"answer": "Yes"}, [self.failed(self.MAYBE, "req-1"), self.ACCEPTED]), (0, ""))

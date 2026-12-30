@@ -16,6 +16,10 @@
   "mac": "Windows fallback GUI",
   "windows-ci": "GitHub runner has no visible desktop for the popup window (Windows fallback GUI)"
  },
+ "test_ask_popup.PopupReplyTests.test_a_cmd_script_is_not_given_the_text": {
+  "linux": "Windows only",
+  "mac": "Windows only"
+ },
  "test_ask_popup_gtk.GTKPopupTests.test_board_draft_preserves_text": {
   "windows": "The GTK popup is the Linux window",
   "mac": "The GTK popup is the Linux window"
