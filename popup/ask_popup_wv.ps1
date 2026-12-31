@@ -562,7 +562,7 @@ $wv.add_CoreWebView2InitializationCompleted({
     $c.add_NavigationCompleted({
       param($sx, $a)
       try {
-        Log ("nav done ok={0} status={1}" -f $a.IsSuccess, $a.WebErrorStatus)
+        Log ("nav done ok={0} status={1} id={2} bytes={3} at={4}" -f $a.IsSuccess, $a.WebErrorStatus, $a.NavigationId, $script:pageBytes, $sx.Source)
         if ($a.IsSuccess) { $script:pageOk = $true }
         elseif (-not $script:result) {
           # Once more before the old window (no visuals there), but not once drawn: only that window gets a typed answer back.
