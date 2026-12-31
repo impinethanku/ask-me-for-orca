@@ -102,6 +102,7 @@
  "test_ask_popup.VisualImageTests.test_a_filled_page_cannot_send_a_picture_out",
  "test_ask_popup.VisualImageTests.test_a_network_share_is_never_opened",
  "test_ask_popup.VisualImageTests.test_local_pictures_are_filled_in",
+ "test_ask_popup.VisualImageTests.test_old_window_says_where_the_visual_is",
  "test_ask_popup.VisualImageTests.test_other_sources_stay_and_scripts_still_run",
  "test_ask_popup.VisualImageTests.test_too_big_pictures_leave_a_note",
  "test_ask_popup_gtk.GTKPopupTests.test_board_draft_preserves_text",

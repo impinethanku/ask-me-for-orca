@@ -562,12 +562,17 @@ $wv.add_CoreWebView2InitializationCompleted({
     $c.add_NavigationCompleted({
       param($sx, $a)
       try {
-        Log ("nav done ok={0} status={1}" -f $a.IsSuccess, $a.WebErrorStatus)
+        Log ("nav done ok={0} status={1} id={2} bytes={3} at={4}" -f $a.IsSuccess, $a.WebErrorStatus, $a.NavigationId, $script:pageBytes, $sx.Source)
         if ($a.IsSuccess) { $script:pageOk = $true }
-        elseif (-not $script:result) { $script:failed = $true; $script:why = "nav-failed"; $form.Close() }
+        elseif (-not $script:result) {
+          # Once more before the old window (no visuals there), but not once drawn: only that window gets a typed answer back.
+          if (-not $script:navRetried -and -not $script:pageOk) { $script:navRetried = $true; $navAgain.Start() }
+          else { $script:failed = $true; $script:why = "nav-failed"; $form.Close() }
+        }
       } catch { Log "nav handler error: $_" }
     })
-    if ([Text.Encoding]::UTF8.GetByteCount([string]$spec.page) -le 1500000) { $c.NavigateToString([string]$spec.page) }
+    $script:pageBytes = [Text.Encoding]::UTF8.GetByteCount([string]$spec.page)
+    if ($script:pageBytes -le 1500000) { $c.NavigateToString([string]$spec.page) }
     else {
       # NavigateToString refuses a page this long (pictures in a visual): serve it from its own folder instead.
       $dir = [IO.Directory]::CreateDirectory((Join-Path (Split-Path -Parent $SpecPath) 'page')).FullName
@@ -576,6 +581,14 @@ $wv.add_CoreWebView2InitializationCompleted({
       $c.Navigate($PAGE_URL)
     }
   } catch { Log "init handler error: $_"; $script:failed = $true; $form.Close() }
+})
+
+$navAgain = New-Object System.Windows.Forms.Timer -Property @{ Interval = 300 }
+$navAgain.Add_Tick({
+  try {
+    $navAgain.Stop()
+    if ($script:pageBytes -le 1500000) { $wv.CoreWebView2.NavigateToString([string]$spec.page) } else { $wv.CoreWebView2.Navigate($PAGE_URL) }
+  } catch { Log "nav again error: $_"; $script:failed = $true; $script:why = "nav-failed"; $form.Close() }
 })
 
 $form.Add_Shown({

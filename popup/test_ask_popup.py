@@ -116,6 +116,7 @@ class QuestionTests(unittest.TestCase):
         self.assertIn("&lt;br onclick=x&gt;", ask_md.inline("<br onclick=x>"))
         self.assertEqual(ask_md.plain("one<br>two `<br>`"), "one two <br>")
         self.assertTrue(ask_md.has_blocks("one<br>two"))
+        self.assertTrue(ask_md.has_blocks('::orca-visual{file="v.html"}'))
         self.assertFalse(ask_md.has_blocks("one two"))
 
 
@@ -155,6 +156,17 @@ class VisualImageTests(unittest.TestCase):
                                      ("", ask_md._LOCAL_ONLY + (page % PNG_URL).replace("&quot;", "")))
         self.assertEqual(self.visual("<img src=a.png><style>p{background:url(a.png)}</style>"),
                          ("", ask_md._LOCAL_ONLY + f"<img src={PNG_URL}><style>p{{background:url({PNG_URL})}}</style>"))
+
+    def test_old_window_says_where_the_visual_is(self):
+        for page in ("<p>hi</p>", '<img src="a.png">'):
+            (self.chat / "v.html").write_text(page, encoding="utf-8")
+            out = ask_md.page('Before\n\n::orca-visual{file="v.html" title="T"}\n\nAfter', missing_visual="Open it in Orca.")
+            with self.subTest(page=page):
+                self.assertNotIn("<iframe", out)
+                self.assertIn('<div class="vis-cap">T</div><div class="vis-miss">Open it in Orca.</div>', out)
+                self.assertIn("After", out)
+        out = ask_md.page('> ::orca-visual{file="gone.html"}', missing_visual="Open it in Orca.")
+        self.assertIn("Open it in Orca.", out)
 
     def test_other_sources_stay_and_scripts_still_run(self):
         (self.chat / "notes.txt").write_text("private", encoding="utf-8")

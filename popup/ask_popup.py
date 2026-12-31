@@ -730,14 +730,14 @@ def ui_spec(spec):
         except Exception as e:
             log(f"{mode} ui_page {e!r}")
         if spec.get("mode") == "text" and spec.get("text"):
-            out["html"] = ask_md.page(spec["text"], font_px=14)
+            out["html"] = ask_md.page(spec["text"], font_px=14, missing_visual=spec["labels"]["visual"])
         if spec.get("questions"):
             qs = []
             for q in spec["questions"]:
                 q = dict(q)
                 t = q.get("question") or ""
                 if ask_md.has_blocks(t):
-                    q["_html"] = ask_md.page(t, bg="#1e1e1e", font_px=15, pad="0", bold=True)
+                    q["_html"] = ask_md.page(t, bg="#1e1e1e", font_px=15, pad="0", bold=True, missing_visual=spec["labels"]["visual"])
                 else:
                     q["_plain"] = ask_md.plain(t)
                 q["options"] = [dict(o, _plain=ask_md.plain(o.get("description") or "")) for o in q.get("options") or []]

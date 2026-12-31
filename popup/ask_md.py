@@ -99,7 +99,7 @@ def has_blocks(t):
     lines = t.strip().splitlines()
     if len(lines) > 1 or _BR.search(t):
         return True
-    return bool(lines and (_HEAD.match(lines[0]) or _LIST.match(lines[0]) or _QUOTE.match(lines[0])))
+    return bool(lines and (_HEAD.match(lines[0]) or _LIST.match(lines[0]) or _QUOTE.match(lines[0]) or _VISUAL.match(lines[0])))
 
 
 def _render_list(items):
@@ -302,7 +302,7 @@ def to_html(md, missing_visual="Open the visual in Orca."):
             buf = []
             while i < n and _QUOTE.match(lines[i]):
                 buf.append(_QUOTE.match(lines[i]).group(1)); i += 1
-            out.append("<blockquote>" + to_html("\n".join(buf)) + "</blockquote>")
+            out.append("<blockquote>" + to_html("\n".join(buf), missing_visual) + "</blockquote>")
             continue
         m = _LIST.match(ln)
         if m:
@@ -355,14 +355,17 @@ hr{border:0;border-top:1px solid #444;margin:.8em 0}
 """
 
 
-def page(md, bg="#252525", font_px=16, pad=".6em .75em", bold=False):
+def page(md, bg="#252525", font_px=16, pad=".6em .75em", bold=False, missing_visual="Open the visual in Orca."):
     """WebBrowser.DocumentText에 넣을 완성 페이지. IE11 모드로 띄우게 X-UA-Compatible을 둔다.
     font_px는 배율 100% 기준이다. 창(ask_popup_ui.ps1)이 meta fs를 읽어 화면 배율을 곱한 크기로 덮어쓴다
     (WebBrowser는 화면 배율을 따라가지 않는다). 다른 크기·여백은 전부 em이라 같이 커진다.
     bold: 질문 글처럼 맨 바깥 문단을 굵게."""
     extra = "body>p{font-weight:bold;color:#fff}" if bold else ""
+    # IE11 has no srcdoc and draws a visual as an empty box over the text, so say where to see it instead.
+    body = re.sub(r'<iframe sandbox="[^"]*" srcdoc="[^"]*"></iframe>',
+                  lambda _: '<div class="vis-miss">' + html.escape(missing_visual) + "</div>", to_html(md, missing_visual))
     return ('<!DOCTYPE html><html><head><meta charset="utf-8">'
             '<meta http-equiv="X-UA-Compatible" content="IE=edge">'
             f'<meta name="fs" content="{font_px}">'
             "<style>" + CSS % {"bg": bg, "fs": font_px, "pad": pad} + extra + "</style></head>"
-            "<body>" + to_html(md) + "</body></html>")
+            "<body>" + body + "</body></html>")
