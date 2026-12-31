@@ -156,6 +156,15 @@ class VisualImageTests(unittest.TestCase):
         self.assertEqual(self.visual("<img src=a.png><style>p{background:url(a.png)}</style>"),
                          ("", ask_md._LOCAL_ONLY + f"<img src={PNG_URL}><style>p{{background:url({PNG_URL})}}</style>"))
 
+    def test_old_window_says_where_the_visual_is(self):
+        for page in ("<p>hi</p>", '<img src="a.png">'):
+            (self.chat / "v.html").write_text(page, encoding="utf-8")
+            out = ask_md.page('Before\n\n::orca-visual{file="v.html" title="T"}\n\nAfter', missing_visual="Open it in Orca.")
+            with self.subTest(page=page):
+                self.assertNotIn("<iframe", out)
+                self.assertIn('<div class="vis-cap">T</div><div class="vis-miss">Open it in Orca.</div>', out)
+                self.assertIn("After", out)
+
     def test_other_sources_stay_and_scripts_still_run(self):
         (self.chat / "notes.txt").write_text("private", encoding="utf-8")
         for page in ('<img src="gone.png">', '<img src="notes.txt">', '<img src="https://example.com/a.png">',
