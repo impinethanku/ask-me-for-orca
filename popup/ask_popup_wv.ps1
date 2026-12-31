@@ -566,7 +566,8 @@ $wv.add_CoreWebView2InitializationCompleted({
         if ($a.IsSuccess) { $script:pageOk = $true }
         elseif (-not $script:result) {
           # The same page has opened when asked again, so try once more before the old window, which can't draw visuals.
-          if (-not $script:navRetried) { $script:navRetried = $true; $navAgain.Start() }
+          # Not once it is drawn: an answer may already be typed, and only the old window gets it back.
+          if (-not $script:navRetried -and -not $script:pageOk) { $script:navRetried = $true; $navAgain.Start() }
           else { $script:failed = $true; $script:why = "nav-failed"; $form.Close() }
         }
       } catch { Log "nav handler error: $_" }
