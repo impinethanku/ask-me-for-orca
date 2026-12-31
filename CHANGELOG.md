@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.6
+
+- On Windows, if a popup's page fails to load before it appears, Ask Me now tries it once more before switching to the older window.
+- The older window can't show visuals. It now says "Open the visual in Orca." instead of leaving an empty box.
+
 ## 1.1.5
 
 - On Windows, the popup no longer presses the Alt key to bring itself, or Orca, to the front. That key press could reach the app you were working in and open a menu or upset what you were typing.
