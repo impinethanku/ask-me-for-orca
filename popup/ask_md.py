@@ -302,7 +302,7 @@ def to_html(md, missing_visual="Open the visual in Orca."):
             buf = []
             while i < n and _QUOTE.match(lines[i]):
                 buf.append(_QUOTE.match(lines[i]).group(1)); i += 1
-            out.append("<blockquote>" + to_html("\n".join(buf)) + "</blockquote>")
+            out.append("<blockquote>" + to_html("\n".join(buf), missing_visual) + "</blockquote>")
             continue
         m = _LIST.match(ln)
         if m:

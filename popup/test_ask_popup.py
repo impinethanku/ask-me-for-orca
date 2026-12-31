@@ -165,6 +165,8 @@ class VisualImageTests(unittest.TestCase):
                 self.assertNotIn("<iframe", out)
                 self.assertIn('<div class="vis-cap">T</div><div class="vis-miss">Open it in Orca.</div>', out)
                 self.assertIn("After", out)
+        out = ask_md.page('> ::orca-visual{file="gone.html"}', missing_visual="Open it in Orca.")
+        self.assertIn("Open it in Orca.", out)
 
     def test_other_sources_stay_and_scripts_still_run(self):
         (self.chat / "notes.txt").write_text("private", encoding="utf-8")
