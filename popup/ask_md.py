@@ -99,7 +99,7 @@ def has_blocks(t):
     lines = t.strip().splitlines()
     if len(lines) > 1 or _BR.search(t):
         return True
-    return bool(lines and (_HEAD.match(lines[0]) or _LIST.match(lines[0]) or _QUOTE.match(lines[0])))
+    return bool(lines and (_HEAD.match(lines[0]) or _LIST.match(lines[0]) or _QUOTE.match(lines[0]) or _VISUAL.match(lines[0])))
 
 
 def _render_list(items):
