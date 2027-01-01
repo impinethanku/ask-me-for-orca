@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+import ask_config
 import opencode
 
 HERE = Path(__file__).resolve().parent
@@ -68,12 +69,12 @@ def is_other_copy(handler, mode):
 
 def check_groups(event, groups):
     if not isinstance(groups, list):
-        raise ValueError(f"The {event} hook groups must be a list.")
+        raise ValueError(ask_config.error_text("groups_list", event=event))
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-            raise ValueError(f"Invalid hook group in {event}.")
+            raise ValueError(ask_config.error_text("group_bad", event=event))
         if any(not isinstance(handler, dict) for handler in group["hooks"]):
-            raise ValueError(f"Invalid command hook in {event}.")
+            raise ValueError(ask_config.error_text("command_bad", event=event))
 
 
 def group_keys(group):
@@ -88,7 +89,7 @@ def merge(settings, install, records=()):
     the hooks back where they were."""
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict):
-        raise ValueError("The settings hooks field must be an object.")
+        raise ValueError(ask_config.error_text("hooks_object"))
     taken = []
     for event, (mode, matcher, timeout) in EVENTS.items():
         groups = hooks.get(event, [])
@@ -247,7 +248,7 @@ def change(path, install):
         return None, None, path
     settings = json.loads(original.decode("utf-8-sig")) if original is not None else {}
     if not isinstance(settings, dict):
-        raise ValueError("Claude Code settings must be a JSON object.")
+        raise ValueError(ask_config.error_text("settings_object"))
     before = json.dumps(settings, ensure_ascii=False, sort_keys=True)
     records = load_displaced()
     if install:
@@ -267,7 +268,7 @@ def change(path, install):
         file.write((json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     try:
         if (path.read_bytes() if path.exists() else None) != original:
-            raise OSError("Settings changed during the update. Run the command again.")
+            raise OSError(ask_config.error_text("settings_changed"))
         if original is not None:
             with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".",
                                              suffix=".bak", delete=False) as file:

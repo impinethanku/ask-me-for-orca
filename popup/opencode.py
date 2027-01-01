@@ -48,7 +48,7 @@ def status():
 def install():
     path = target()
     if path.exists() and not installed():
-        raise OSError(f"{path} is another file. Move it first.")
+        raise OSError(ask_config.error_text("file_taken", path=path))
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_bytes(wanted().encode("utf-8"))  # write_text(newline=) needs Python 3.10; macOS has 3.9.

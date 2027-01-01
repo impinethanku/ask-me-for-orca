@@ -21,6 +21,7 @@ import ask_config
 import ask_md
 import ask_popup
 import ask_popup_question
+import ask_settings
 import live
 import plugin_bridge
 import manage_hooks
@@ -1216,6 +1217,92 @@ class SkipWordTests(unittest.TestCase):
             self.assertEqual((kept["SKIP_WORDS_ON"], kept["SKIP_WORDS"]), (True, ["a"]))  # The old window keeps them.
             given = ask_settings.from_form(raw | {"SKIP_WORDS": " 다른 채팅 \nMain\nmain\n", "SKIP_WORDS_ON": False}, "en")
             self.assertEqual((given["SKIP_WORDS_ON"], given["SKIP_WORDS"]), (False, ["다른 채팅", "Main"]))
+
+
+class KoreanTextTests(unittest.TestCase):
+    """Texts a macOS or Linux person sees in the settings window, and errors with the language set to Korean."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="ask_ko_"))
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        local = self.folder / "ask-popup.local.json"
+        local.write_text('{"LANGUAGE": "ko"}', encoding="utf-8")
+        started = patch.object(ask_config, "LOCAL", local)
+        started.start()
+        self.addCleanup(started.stop)
+        self.settings = self.folder / "settings.json"
+
+    def test_settings_window_names_no_windows_parts_on_macos_and_linux(self):
+        config = ask_config.load()[0]
+        values = ask_settings.to_form(config)
+        for language, windows_line in (("en", "Popup window: Windows Forms (WebView2 not found)"),
+                                       ("ko", "팝업 화면: Windows Forms(WebView2를 찾지 못했습니다)")):
+            for platform in ("darwin", "linux", "win32"):
+                with self.subTest(language=language, platform=platform), patch.object(sys, "platform", platform), \
+                        patch.object(ask_settings, "visible_apps", return_value=[]), \
+                        patch.object(ask_popup, "UI_WV", str(self.folder / "none")):
+                    line = ask_popup.settings_spec(values, language, self.settings)["form"]["webview"]
+                    if platform == "win32":
+                        self.assertEqual(line, windows_line)
+                    else:
+                        self.assertNotIn("Windows", line)
+                        self.assertNotIn("WebView2", line)
+                        self.assertIn("WebKit", line)
+
+    def assertKorean(self, text):
+        self.assertRegex(text, "[가-힣]")
+
+    def raised(self, call):
+        with self.assertRaises((OSError, ValueError)) as failed:
+            call()
+        return str(failed.exception)
+
+    def test_hook_and_opencode_errors(self):
+        for hooks in ([], {"Stop": {}}, {"Stop": [1]}, {"Stop": [{"hooks": [1]}]}):
+            with self.subTest(hooks=hooks):
+                self.assertKorean(self.raised(lambda: manage_hooks.merge({"hooks": hooks}, True)))
+        self.settings.write_text("[]", encoding="utf-8")
+        self.assertKorean(self.raised(lambda: manage_hooks.change(self.settings, True)))
+        with patch.object(Path, "read_bytes", side_effect=[b"{}", b'{"a": 1}']), \
+                patch.object(manage_hooks, "load_displaced", return_value=[]):
+            self.assertKorean(self.raised(lambda: manage_hooks.change(self.settings, True)))
+        other = self.folder / "plugin.js"
+        other.write_text("someone else's", encoding="utf-8")
+        with patch.object(opencode, "target", return_value=other):
+            self.assertKorean(self.raised(opencode.install))
+
+    def test_setting_errors(self):
+        defaults = ask_config.default_values()
+        for values in ([], {"NOPE": 1}, {"SKIP_CWD": [""]}, {"WAIT_SEC": 1501}, {"ATTACH_DIR": " "},
+                       {"LANGUAGE": "fr"}):
+            if isinstance(values, dict):
+                values = {"LANGUAGE": "ko"} | values
+            with self.subTest(values=values):
+                with patch.object(ask_config, "default_values", return_value=defaults | {"LANGUAGE": "ko"}):
+                    self.assertKorean(self.raised(
+                        lambda: ask_config.validate(values, defaults | {"LANGUAGE": "ko"})))
+
+    def test_open_chat_errors(self):
+        def answer(code, out):
+            return subprocess.CompletedProcess([], code, out, b"")
+
+        for platform in ("darwin", "linux"):
+            for name, sid, run in (
+                    ("no chat", "", {"return_value": answer(0, b"{}")}),
+                    ("gone", "abc", {"return_value": answer(0, b'{"ok": true, "result": {"places": []}}')}),
+                    ("exit", "abc", {"return_value": answer(1, b"")}),
+                    ("slow", "abc", {"side_effect": subprocess.TimeoutExpired("orca", 15)})):
+                with self.subTest(platform=platform, name=name), patch.object(sys, "platform", platform), \
+                        patch.object(subprocess, "run", **run), patch.object(ask_popup, "log"), \
+                        patch.object(ask_popup, "mode", "plugin", create=True):
+                    self.assertKorean(ask_popup.open_chat(sid, "/tmp/work"))
+
+    def test_panel_hook_errors(self):
+        self.settings.write_text("{broken", encoding="utf-8")
+        with patch.object(plugin_bridge, "claude_settings", return_value=self.settings):
+            self.assertKorean(plugin_bridge.hooks({})["error"])
+            for action in (plugin_bridge.install, plugin_bridge.uninstall):
+                self.assertKorean(self.raised(lambda: action({})))
 
 
 class SkipFolderTests(unittest.TestCase):

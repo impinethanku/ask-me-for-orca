@@ -121,26 +121,41 @@ def apply(given):
     return result | {"paused": values["paused"], "language": values["language"], "values": values}
 
 
+def said(key, error):
+    return ask_settings.TEXT[ask_config.load()[0]["LANGUAGE"]][key].format(error=error)
+
+
+def change_hooks(install):
+    try:
+        return manage_hooks.change(claude_settings(), install)
+    except (OSError, ValueError) as error:
+        if ask_config.load()[0]["LANGUAGE"] != "ko":
+            raise
+        raise OSError(said("hook_failed", error)) from error
+
+
 def hooks(_):
     state = manage_hooks.status(claude_settings())
     called = ask_settings.stamp_time(ask_config.LAST_CALL)
     registered = ask_settings.stamp_time(manage_hooks.REGISTERED)
     count = sum(state["ours"].values())
+    # The system's and Python's own messages are in English: said in the chosen language first.
+    why = state["error"] and said("hook_unread", state["error"])
     return {"count": count, "total": len(manage_hooks.EVENTS), "others": state["others"],
-            "error": state["error"], "settings": state["settings"], "canRestore": manage_hooks.DISPLACED.exists(),
+            "error": why, "settings": state["settings"], "canRestore": manage_hooks.DISPLACED.exists(),
             "paused": ask_settings.OFF.exists(), "opencode": opencode.status(),
             "lastCall": called.timestamp() * 1000 if called and count and
             (registered is None or called > registered) else None}
 
 
 def install(_):
-    _, backup, _ = manage_hooks.change(claude_settings(), True)
+    _, backup, _ = change_hooks(True)
     return {"backup": str(backup or "")}
 
 
 def uninstall(_):
     restored = bool(manage_hooks.load_displaced())
-    _, backup, _ = manage_hooks.change(claude_settings(), False)
+    _, backup, _ = change_hooks(False)
     return {"backup": str(backup or ""), "restored": restored and bool(manage_hooks.status(claude_settings())["others"])}
 
 

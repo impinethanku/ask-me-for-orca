@@ -57,6 +57,52 @@ LABELS = {
 }
 
 
+# What went wrong, as the panel and the settings window show it.
+ERRORS = {
+    "en": {
+        "groups_list": "The {event} hook groups must be a list.",
+        "group_bad": "Invalid hook group in {event}.",
+        "command_bad": "Invalid command hook in {event}.",
+        "hooks_object": "The settings hooks field must be an object.",
+        "settings_object": "Claude Code settings must be a JSON object.",
+        "settings_changed": "Settings changed during the update. Run the command again.",
+        "file_taken": "{path} is another file. Move it first.",
+        "not_from_orca": "This question did not come from an Orca chat.",
+        "chat_gone": "Orca no longer has this chat.",
+        "orca_exit": "orca {command} exit {code}",
+        "json_object": "Settings must be a JSON object.",
+        "unknown_setting": "Unknown setting or wrong value type: {key}",
+        "empty_item": "{key} must contain nonempty strings.",
+        "range": "{key} must be between {minimum} and 1500 seconds.",
+        "empty_path": "ATTACH_DIR must be a nonempty path.",
+        "language": "LANGUAGE must be en or ko.",
+    },
+    "ko": {
+        "groups_list": "Claude Code 설정 파일의 {event} 훅 묶음이 목록이 아닙니다.",
+        "group_bad": "Claude Code 설정 파일의 {event} 훅 묶음이 올바르지 않습니다.",
+        "command_bad": "Claude Code 설정 파일의 {event} 명령 훅이 올바르지 않습니다.",
+        "hooks_object": "Claude Code 설정 파일의 hooks 값이 객체가 아닙니다.",
+        "settings_object": "Claude Code 설정 파일의 내용이 JSON 객체가 아닙니다.",
+        "settings_changed": "바꾸는 사이에 설정 파일 내용이 달라졌습니다. 다시 시도해 주세요.",
+        "file_taken": "같은 이름의 다른 파일이 있습니다. 먼저 옮겨 주세요: {path}",
+        "not_from_orca": "이 질문은 Orca 채팅에서 온 것이 아닙니다.",
+        "chat_gone": "Orca에 이 채팅이 더는 없습니다.",
+        "orca_exit": "Orca 명령이 실패했습니다(orca {command}, 종료 코드 {code}).",
+        "orca_timeout": "Orca가 제때 답하지 않았습니다. 다시 시도해 주세요.",
+        "json_object": "Ask Me 설정 파일의 내용이 JSON 객체가 아닙니다.",
+        "unknown_setting": "알 수 없는 설정이거나 값의 형식이 맞지 않습니다: {key}",
+        "empty_item": "비어 있거나 글자가 아닌 항목이 있습니다: {key}",
+        "range": "값은 {minimum}초부터 1500초 사이여야 합니다: {key}",
+        "empty_path": "폴더 경로를 입력하세요: ATTACH_DIR",
+        "language": "LANGUAGE 값은 en 또는 ko 중 하나여야 합니다.",
+    },
+}
+
+
+def error_text(error_key, language=None, **values):
+    return ERRORS[language or load()[0]["LANGUAGE"]][error_key].format(**values)
+
+
 ORCA_APPS = {"orca", "orca-ide"}  # orca-ide is Orca's program name on Linux.
 
 
@@ -80,23 +126,24 @@ class SettingError(ValueError):
 
 def validate(values, defaults):
     if not isinstance(values, dict):
-        raise ValueError("Settings must be a JSON object.")
+        raise ValueError(error_text("json_object", defaults["LANGUAGE"]))
+    language = values.get("LANGUAGE") if values.get("LANGUAGE") in ("en", "ko") else defaults["LANGUAGE"]
     for key, value in values.items():
         if key not in defaults or type(value) is not type(defaults[key]):
-            raise SettingError(key, f"Unknown setting or wrong value type: {key}")
+            raise SettingError(key, error_text("unknown_setting", language, key=key))
         if isinstance(value, list) and any(not isinstance(item, str) or not item for item in value):
-            raise SettingError(key, f"{key} must contain nonempty strings.")
+            raise SettingError(key, error_text("empty_item", language, key=key))
     config = defaults | values
     config["SKIP_FRONT"] = without_orca(config["SKIP_FRONT"])
     # The installed hooks allow 1600 seconds including setup and fallback.
     for key in ("WAIT_SEC", "IDLE_SKIP", "AWAY_SEC"):
         minimum = 1 if key == "WAIT_SEC" else 0
         if not minimum <= config[key] <= 1500:
-            raise SettingError(key, f"{key} must be between {minimum} and 1500 seconds.")
+            raise SettingError(key, error_text("range", language, key=key, minimum=minimum))
     if not config["ATTACH_DIR"].strip():
-        raise SettingError("ATTACH_DIR", "ATTACH_DIR must be a nonempty path.")
+        raise SettingError("ATTACH_DIR", error_text("empty_path", language))
     if config["LANGUAGE"] not in LABELS:
-        raise SettingError("LANGUAGE", "LANGUAGE must be en or ko.")
+        raise SettingError("LANGUAGE", error_text("language", language))
     return config
 
 

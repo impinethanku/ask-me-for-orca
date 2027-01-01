@@ -75,15 +75,33 @@ const TEXT = {
     download: 'The WebView2 files could not be downloaded from Microsoft, so popups use the plain Windows window. Check the connection, then restart the plugin.',
     xwayland: "Popups can't open here. On Linux Ask Me needs X11, and this Wayland session has no XWayland. Install XWayland (the xwayland package) and sign in again, or turn off this plugin.",
     display: "Popups can't open here: no screen reached the agents (neither DISPLAY nor WAYLAND_DISPLAY is set). Answer in the chat, or turn off this plugin.",
-    stale: 'The list was out of date and has been refreshed. This question is no longer in the history.'
+    stale: 'The list was out of date and has been refreshed. This question is no longer in the history.',
+    python: 'Python 3.10 or newer was not found.',
+    pythonPosix: 'Python 3.9 or newer was not found.',
+    platform: 'Ask Me is not supported on this platform.',
+    plugin: 'Ask Me is not in the plugin list.',
+    off: 'Ask Me was turned off.',
+    settings: 'settings: {detail}'
   },
   ko: {
     webview: 'WebView2 파일을 복사하지 못해 팝업이 단순한 창으로 뜰 수 있습니다. 열린 팝업을 닫고 플러그인을 다시 시작해 주세요.',
     download: 'Microsoft에서 WebView2 파일을 받지 못해 팝업이 단순한 창으로 뜹니다. 인터넷 연결을 확인한 뒤 플러그인을 다시 시작해 주세요.',
     xwayland: '여기서는 팝업을 띄울 수 없습니다. Linux에서 Ask Me는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 이 플러그인을 끄세요.',
     display: '여기서는 팝업을 띄울 수 없습니다. 에이전트에 화면 정보가 전달되지 않았습니다(DISPLAY도 WAYLAND_DISPLAY도 없음). 채팅에서 답하거나 이 플러그인을 끄세요.',
-    stale: '목록이 오래돼 새로 고쳤습니다. 이 질문은 이제 기록에 없습니다.'
+    stale: '목록이 오래돼 새로 고쳤습니다. 이 질문은 이제 기록에 없습니다.',
+    python: 'Python 3.10 이상을 찾지 못했습니다.',
+    pythonPosix: 'Python 3.9 이상을 찾지 못했습니다.',
+    platform: '이 운영체제에서는 Ask Me를 쓸 수 없습니다.',
+    plugin: '플러그인 목록에 Ask Me가 없습니다.',
+    off: 'Ask Me가 꺼져 있습니다.',
+    settings: '설정을 불러오지 못했습니다: {detail}'
   }
+}
+
+/** One of the errors above, which can be said again in the language Orca has (see the start's catch). */
+function failure(key, language = 'en', detail = '') {
+  const say = (language) => TEXT[language][key].replace('{detail}', () => detail)
+  return Object.assign(new Error(say(language)), { say })
 }
 
 /** The line that says what went wrong: Node puts it above a long stack, Python last, the Orca CLI first. */
@@ -136,7 +154,7 @@ async function findPython() {
       // Try the next one.
     }
   }
-  throw new Error(process.platform === 'win32' ? 'Python 3.10 or newer was not found.' : 'Python 3.9 or newer was not found.')
+  throw failure(process.platform === 'win32' ? 'python' : 'pythonPosix')
 }
 
 async function bridge(action, input = {}) {
@@ -752,7 +770,7 @@ export default async function activate(orca) {
   async function showPanel() {
     const reply = JSON.parse(await orcaCli('plugin list --json'))
     const key = reply.result?.plugins?.map((p) => p.pluginKey).find((k) => /^[\w-]+\.ask-popup$/.test(k ?? ''))
-    if (!key) throw new Error('Ask Me is not in the plugin list.')
+    if (!key) throw failure('plugin', state.language)
     await orcaCli(`plugin open ${key} --panel questions`)
   }
 
@@ -774,7 +792,7 @@ export default async function activate(orca) {
   orca.events.on('agent.status.changed', ({ terminalId, state: now }) => void (now === 'done' && asks.settled(terminalId)))
 
   const ready = (async () => {
-    if (!supportedPlatform()) throw new Error('Ask Me is not supported on this platform.')
+    if (!supportedPlatform()) throw failure('platform')
     stops.push(() => quit.abort())
     stops.push(keepChecking(async () => {
       await ready // Nothing goes to the panel before the start is through.
@@ -813,7 +831,7 @@ export default async function activate(orca) {
     // in the default from orca-plugin.json for each value never saved, so a value that is still the default, or that
     // Orca does not have at all, is taken as not changed then.
     const started = await bridge('init')
-    if (started.error) throw new Error(`settings: ${started.error}`)
+    if (started.error) throw failure('settings', 'en', started.error)
     if (off()) return
     if (started.values) await rm(STOOD_IN, { force: true }).catch(() => {}) // A new PENDING: nothing stood in for it.
     const pending = started.values ? { values: started.values, from: started.from, profile: started.profile ?? null } : await readPending()
@@ -842,7 +860,11 @@ export default async function activate(orca) {
     stops.push(() => watcher.close(), () => clearInterval(poll), () => clearInterval(looking), record.close)
   })().catch(async (error) => {
     if (off()) return // Turned off while the start waited: no error for a panel that is gone.
-    state.problem = error.message
+    // The start may fail before applySettings has taken the language.
+    const language = await orca.settings.get().then((now) => (now.language === 'ko' ? 'ko' : 'en'), () => state.language)
+    if (off()) return
+    state.language = language
+    state.problem = error.say?.(language) ?? error.message
     orca.log(`start: ${error.message}`)
     await publish()
   })
@@ -850,7 +872,7 @@ export default async function activate(orca) {
   // A request that waited for the start, or for its turn, does nothing once the plugin is turned off.
   const afterStart = async () => {
     await ready
-    if (off()) throw new Error('Ask Me was turned off.')
+    if (off()) throw failure('off', state.language)
   }
   // Orca's settings, the panel's Save and the switch each write the same file: one at a time, in order.
   let queue = ready.catch(() => {})

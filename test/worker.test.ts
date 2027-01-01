@@ -2738,3 +2738,30 @@ test('the new version notice is asked after the start and told to the panel; an 
     await worker.deactivate()
   }
 })
+
+test('a start that fails says why in the chosen language, on macOS and Linux', { timeout: 60000 }, async () => {
+  // Its own copy of the worker: this one has not found a Python yet.
+  const fresh: typeof main = await import(`../worker/main.mjs?${'no-python'}`)
+  const path = process.env.PATH
+  undo.push(() => { process.env.PATH = path })
+  for (const [platform, language, problem] of [
+    ['darwin', 'ko', 'Python 3.9 이상을 찾지 못했습니다.'],
+    ['linux', 'ko', 'Python 3.9 이상을 찾지 못했습니다.'],
+    ['darwin', 'en', 'Python 3.9 or newer was not found.'],
+    ['win32', 'en', 'Python 3.10 or newer was not found.'],
+    ['freebsd', 'ko', '이 운영체제에서는 Ask Me를 쓸 수 없습니다.']
+  ]) {
+    Object.defineProperty(process, 'platform', { ...swapped.platform, value: platform })
+    // No Python to be found: neither on PATH nor at /usr/bin/python3, as every spawn of it fails.
+    childProcess.spawn = ((command: string, ...rest: any[]) =>
+      (swapped.spawn as any)(/python|^py$/.test(command) ? 'no-such-python' : command, ...rest)) as typeof spawn
+    syncBuiltinESMExports()
+    const worker = await mountWorker(fresh, { host: mockHost({ capabilities: ['settings:own', 'agent:read'], settings: { language } }) })
+    try {
+      const s: any = await worker.request('state')
+      assert.deepEqual([s.problem, s.language], [problem, language])
+    } finally {
+      await worker.deactivate()
+    }
+  }
+})

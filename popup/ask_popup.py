@@ -539,7 +539,8 @@ def open_chat(sid, cwd, terminal=""):
             if args[:2] == ("terminal", "switch") and error.get("code") in TERMINAL_CLOSED:
                 log(f"{mode} terminal switch: {error['code']}")
                 raise OSError(ask_config.LABELS[ask_config.load()[0]["LANGUAGE"]]["terminal_closed"])
-            raise OSError(error.get("message") or f"orca {args[0]} exit {r.returncode}")
+            raise OSError(error.get("message") or
+                          ask_config.error_text("orca_exit", command=args[0], code=r.returncode))
         return j.get("result") or {}
 
     try:
@@ -548,7 +549,7 @@ def open_chat(sid, cwd, terminal=""):
             run("terminal", "switch", "--terminal", terminal)
             return ""
         if not sid:
-            raise OSError("This question did not come from an Orca chat.")
+            raise OSError(ask_config.error_text("not_from_orca"))
         if sid.startswith(orca_tab.GROUP_CHAT):
             # A bot group room's hidden member chat. Orca shows it nowhere, so its bot comes from the room's record,
             # by id. An older Orca, or any once the room is gone, opens the bot's own chat instead: then only say
@@ -571,9 +572,11 @@ def open_chat(sid, cwd, terminal=""):
             elif place.get("worktreeId"):
                 run("worktree", "activate", "--worktree", f"id:{place['worktreeId']}")
             else:
-                raise OSError("Orca no longer has this chat.")
+                raise OSError(ask_config.error_text("chat_gone"))
     except (OSError, subprocess.TimeoutExpired) as error:
         log(f"{mode} open chat: {error}")
+        if isinstance(error, subprocess.TimeoutExpired) and ask_config.load()[0]["LANGUAGE"] == "ko":
+            return ask_config.error_text("orca_timeout", "ko")
         return str(error)
     return ""
 
@@ -1109,7 +1112,7 @@ def settings_spec(values, language, claude_settings, notice=None, errors=None):
             "languages": ask_settings.LANGUAGES, "saved": ask_settings.to_form(ask_config.load()[0]),
             "hooks": ask_settings.hooks(claude_settings, language), "apps": ask_config.without_orca(apps), "focus_apps": apps,  # Orca is left out of the skip list only.
             "resolved": str(ask_config.attach_path(values.get("ATTACH_DIR") or ".")),
-            "webview": text["webview_ok" if webview else "webview_no"],
+            "webview": text["webview_other" if sys.platform != "win32" else "webview_ok" if webview else "webview_no"],
         },
     }
 
@@ -1158,7 +1161,8 @@ def settings_action(got, claude_settings):
         return False, {**state, "errors": error.errors,
                        "notice": {"kind": "error", "text": text["err_fix"]}}
     except OSError as error:
-        return False, {**state, "notice": {"kind": "error", "text": str(error)}}
+        why = ask_settings.TEXT[language]["failed"].format(error=error)
+        return False, {**state, "notice": {"kind": "error", "text": why}}
     return True, state
 
 
