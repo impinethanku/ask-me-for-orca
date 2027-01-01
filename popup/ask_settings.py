@@ -437,7 +437,7 @@ def change_hooks(settings_path, install, language):
     text = TEXT[language]
     before = manage_hooks.status(settings_path)["others"]
     try:
-        changed, backup, _ = manage_hooks.change(Path(settings_path), install)
+        changed, backup, _ = manage_hooks.change(Path(settings_path), install, language)
     except (OSError, ValueError) as error:
         return "error", text["hook_failed"].format(error=error), ""
     left = manage_hooks.status(settings_path)["others"]

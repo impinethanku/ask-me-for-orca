@@ -1249,6 +1249,48 @@ class KoreanTextTests(unittest.TestCase):
                         self.assertNotIn("WebView2", line)
                         self.assertIn("WebKit", line)
 
+    def test_a_wrong_value_in_a_korean_file_leaves_the_windows_korean(self):
+        def strings(value):
+            if isinstance(value, str):
+                yield value
+            for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+                yield from strings(item)
+
+        tables = lambda code: set(strings([ask_config.LABELS[code], ask_settings.TEXT[code]]))
+        english = tables("en") - tables("ko")
+        for wrong in ('"WAIT_SEC": 9999', '"NOPE": 1', '"ATTACH_DIR": " "'):
+            with self.subTest(wrong=wrong), patch.object(ask_settings, "visible_apps", return_value=[]):
+                ask_config.LOCAL.write_text('{"LANGUAGE": "ko", %s}' % wrong, encoding="utf-8")
+                config, error = ask_config.load()
+                shown = []
+                with patch.object(ask_popup, "config", config, create=True), \
+                        patch.object(ask_popup, "run_ui", side_effect=lambda spec: shown.append(spec)):
+                    ask_popup.edit_settings(error, self.settings)
+                    ask_popup.tell("who", "#000000", ask_config.LABELS[config["LANGUAGE"]]["terminal_closed"])
+                shown.append(ask_popup.popup_spec(config, {"mode": "questions", "questions": []}, "who", "#000000"))
+                texts = list(strings(shown))
+                self.assertEqual([text for text in texts if text in english and text != "English"], [])
+                notice = shown[0]["form"]["notice"]["text"]
+                self.assertEqual(notice, ask_settings.TEXT["ko"]["err_load"].format(error=error))
+                self.assertKorean(error)
+
+    def test_hook_errors_are_in_the_language_of_the_window(self):
+        self.settings.write_text('{"hooks": []}', encoding="utf-8")
+        for saved, window in (("ko", "en"), ("en", "ko")):
+            with self.subTest(window=window):
+                ask_config.LOCAL.write_text('{"LANGUAGE": "%s"}' % saved, encoding="utf-8")
+                kind, message, _ = ask_settings.change_hooks(self.settings, True, window)
+                self.assertEqual((kind, message), ("error", ask_settings.TEXT[window]["hook_failed"].format(
+                    error=ask_config.error_text("hooks_object", window))))
+
+    def test_a_record_that_cannot_be_read_at_disconnect_is_worded(self):
+        denied = PermissionError(13, "Permission denied")
+        with patch.object(manage_hooks, "load_displaced", side_effect=denied), \
+                patch.object(plugin_bridge, "claude_settings", return_value=self.settings):
+            self.assertKorean(self.raised(lambda: plugin_bridge.uninstall({})))
+            ask_config.LOCAL.write_text('{"LANGUAGE": "en"}', encoding="utf-8")
+            self.assertEqual(self.raised(lambda: plugin_bridge.uninstall({})), str(denied))
+
     def assertKorean(self, text):
         self.assertRegex(text, "[가-힣]")
 

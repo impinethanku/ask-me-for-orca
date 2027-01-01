@@ -127,7 +127,8 @@ def said(key, error):
 
 def change_hooks(install):
     try:
-        return manage_hooks.change(claude_settings(), install)
+        restored = not install and bool(manage_hooks.load_displaced())  # Read before the change removes it.
+        return restored, manage_hooks.change(claude_settings(), install)[1]
     except (OSError, ValueError) as error:
         if ask_config.load()[0]["LANGUAGE"] != "ko":
             raise
@@ -149,13 +150,12 @@ def hooks(_):
 
 
 def install(_):
-    _, backup, _ = change_hooks(True)
+    backup = change_hooks(True)[1]
     return {"backup": str(backup or "")}
 
 
 def uninstall(_):
-    restored = bool(manage_hooks.load_displaced())
-    _, backup, _ = change_hooks(False)
+    restored, backup = change_hooks(False)
     return {"backup": str(backup or ""), "restored": restored and bool(manage_hooks.status(claude_settings())["others"])}
 
 

@@ -67,21 +67,21 @@ def is_other_copy(handler, mode):
     return bool(re.search(r"\s['\"]?" + mode + r"['\"]?\s*$", handler.get("command") or ""))
 
 
-def check_groups(event, groups):
+def check_groups(event, groups, language=None):
     if not isinstance(groups, list):
-        raise ValueError(ask_config.error_text("groups_list", event=event))
+        raise ValueError(ask_config.error_text("groups_list", language, event=event))
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-            raise ValueError(ask_config.error_text("group_bad", event=event))
+            raise ValueError(ask_config.error_text("group_bad", language, event=event))
         if any(not isinstance(handler, dict) for handler in group["hooks"]):
-            raise ValueError(ask_config.error_text("command_bad", event=event))
+            raise ValueError(ask_config.error_text("command_bad", language, event=event))
 
 
 def group_keys(group):
     return {key: value for key, value in group.items() if key != "hooks"}
 
 
-def merge(settings, install, records=()):
+def merge(settings, install, records=(), language=None):
     """Edit settings in place so that every other hook keeps its group and its position.
 
     Install puts this copy's hook where this copy or another copy already is (else in a new group at the
@@ -89,11 +89,11 @@ def merge(settings, install, records=()):
     the hooks back where they were."""
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict):
-        raise ValueError(ask_config.error_text("hooks_object"))
+        raise ValueError(ask_config.error_text("hooks_object", language))
     taken = []
     for event, (mode, matcher, timeout) in EVENTS.items():
         groups = hooks.get(event, [])
-        check_groups(event, groups)
+        check_groups(event, groups, language)
         emptied = []  # Groups this call left without hooks. Empty groups that were already there stay.
         groups = [{**group, "hooks": list(group["hooks"])} for group in groups]
         before = json.dumps(groups, sort_keys=True)
@@ -236,7 +236,7 @@ def update(path, install):
     return f"Updated {path}" + (f"\nBackup: {backup}" if backup else "")
 
 
-def change(path, install):
+def change(path, install, language=None):
     """Apply install or removal. Returns (changed, backup, path); changed is None for a missing file.
     Only the hook entries change: the rest of the file is read now and written back as it is."""
     path = path.expanduser().resolve()
@@ -248,16 +248,16 @@ def change(path, install):
         return None, None, path
     settings = json.loads(original.decode("utf-8-sig")) if original is not None else {}
     if not isinstance(settings, dict):
-        raise ValueError(ask_config.error_text("settings_object"))
+        raise ValueError(ask_config.error_text("settings_object", language))
     before = json.dumps(settings, ensure_ascii=False, sort_keys=True)
     records = load_displaced()
     if install:
-        records += [new for new in merge(settings, True)
+        records += [new for new in merge(settings, True, language=language)
                     if not any((old["event"], old["handler"]) == (new["event"], new["handler"]) for old in records)]
     else:
         # A copy whose script was deleted since would only fail on every hook run.
         merge(settings, False, [record for record in records
-                                if os.path.isfile(hook_path(record["handler"]) or "")])
+                                if os.path.isfile(hook_path(record["handler"]) or "")], language)
     if json.dumps(settings, ensure_ascii=False, sort_keys=True) == before:
         return False, None, path
 
@@ -268,7 +268,7 @@ def change(path, install):
         file.write((json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     try:
         if (path.read_bytes() if path.exists() else None) != original:
-            raise OSError(ask_config.error_text("settings_changed"))
+            raise OSError(ask_config.error_text("settings_changed", language))
         if original is not None:
             with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".",
                                              suffix=".bak", delete=False) as file:

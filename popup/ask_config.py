@@ -149,12 +149,16 @@ def validate(values, defaults):
 
 def load():
     defaults = json.loads(DEFAULTS.read_text(encoding="utf-8-sig"))
+    values = None
     try:
-        config, error = validate(json.loads(LOCAL.read_text(encoding="utf-8-sig")), defaults), None
+        values = json.loads(LOCAL.read_text(encoding="utf-8-sig"))
+        config, error = validate(values, defaults), None
     except FileNotFoundError:
         config, error = defaults, None
     except (OSError, ValueError) as failed:
         config, error = defaults, str(failed)
+        if isinstance(values, dict) and values.get("LANGUAGE") in ("en", "ko"):
+            config["LANGUAGE"] = values["LANGUAGE"]  # The reason is said in it, so everything around it is too.
     if LOCAL.with_name(OTHER_CHATS_OFF).exists():
         config["ORCA_OTHER_CHATS"] = False
     return config, error
