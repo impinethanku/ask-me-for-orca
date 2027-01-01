@@ -105,7 +105,7 @@ const korean: typeof en = {
   popupSeconds: '답이 없으면 닫기',
   awaySkipSeconds: '자리를 비우면 띄우지 않기',
   awayCloseSeconds: '자리를 비우면 닫기',
-  awayHelp: '선택지 질문에만 적용됩니다. 0으로 두면 이 기능이 꺼집니다.',
+  awayHelp: '선택지 질문에만 적용됩니다. 0이면 꺼집니다.',
   imageFolder: '붙여 넣은 사진을 저장할 폴더',
   opencode: '팝업에서 OpenCode 질문에 답하기',
   opencodeHelp: 'OpenCode 2.5 이상에서 쓸 수 있습니다. OpenCode의 플러그인 폴더에 아래 파일을 넣고, OpenCode를 다시 열면 적용됩니다.',
