@@ -1145,7 +1145,7 @@ class OpenChatTests(unittest.TestCase):
     def test_a_group_room_member_chat_is_left_to_the_room(self):
         # An older Orca would open the bot's own chat in place of the room; the reason goes to the panel.
         member = "bot-group-member-1a2b"
-        for language, reason in (("en", "Open the group room in Orca"), ("ko", "단톡방에서 확인해 주세요")):
+        for language, reason in (("en", "Open the group room in Orca"), ("ko", "그룹 채팅에서 확인해 주세요")):
             with self.subTest(language=language), \
                     patch.object(ask_popup, "opens_rooms", lambda: False), \
                     patch.object(ask_config, "load", lambda: (ask_config.default_values() | {"LANGUAGE": language}, None)):
@@ -1671,7 +1671,7 @@ class GroupRoomTests(unittest.TestCase):
 
     def test_a_spoken_question_only_points_to_the_room(self):
         for language, room, button in (("en", "Answer this one in the group room", "Open Orca"),
-                                       ("ko", "이 질문은 단톡방에서 답해 주세요", "Orca 열기")):
+                                       ("ko", "이 질문은 그룹 채팅에서 답해 주세요", "Orca 열기")):
             with self.subTest(language=language):
                 code, shown, board, out, err = self.hook("stop", self.STOP, {"skip": True}, self.MEMBER, language)
                 self.assertEqual((code, out, err), (0, "", ""))  # The Stop hook ends with no answer.

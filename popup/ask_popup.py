@@ -43,7 +43,7 @@ NO_X11_TEXT = {
     "en": "Ask Me can't show its popup here. On Linux it needs X11, and this Wayland session has no XWayland. "
           "Install XWayland (the xwayland package) and sign in again, or answer in the chat. "
           "To stop this message, turn off the Ask Me plugin in Orca.",
-    "ko": "Ask Me 팝업을 띄울 수 없습니다. 리눅스에서는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. "
+    "ko": "Ask Me 팝업을 띄울 수 없습니다. Linux에서는 X11이 필요한데 이 Wayland 세션에는 XWayland가 없습니다. "
           "XWayland(xwayland 패키지)를 설치하고 다시 로그인하거나, 채팅에서 답하세요. "
           "이 안내를 그만 보려면 Orca에서 Ask Me 플러그인을 끄세요.",
 }

@@ -40,7 +40,7 @@ LABELS = {
     "ko": {
         "question": "질문", "questions": "질문", "close": "닫기 (Esc)",
         "send": "보내기", "skip": "앱에서 답할게요", "go": "채팅으로 가기", "view": "이 질문은 채팅에서 답해 주세요", "note": "직접 입력 / 메모",
-        "room": "이 질문은 단톡방에서 답해 주세요", "room_open": "단톡방에서 확인해 주세요", "open_orca": "Orca 열기",
+        "room": "이 질문은 그룹 채팅에서 답해 주세요", "room_open": "그룹 채팅에서 확인해 주세요", "open_orca": "Orca 열기",
         "draft_gone": "파일이 옮겨졌거나 삭제됐습니다.",
         "terminal_closed": "질문한 터미널이 닫혀 있어 열 수 없습니다.",
         "not_opened": "열기 실패",
@@ -48,7 +48,7 @@ LABELS = {
         "away_note": "{time} 동안 입력이 없으면 닫힙니다", "minutes": "{n}분", "seconds": "{n}초",
         "memo": "메모", "answer": "답", "paste": "사진은 Ctrl+V로 붙여 넣을 수 있습니다",
         "remove": "빼기", "image": "참고 사진", "attachment": "[첨부 사진]",
-        "test": "미리보기 창: 답은 Claude에게 가지 않습니다", "visual": "그림은 앱에서 보세요",
+        "test": "미리보기 창: 답은 Claude에게 가지 않습니다", "visual": "그림은 Orca에서 보세요",
         "fold": "아이콘으로 접기", "unfold": "질문 펼치기", "settings": "설정", "save": "저장", "cancel": "취소",
         "progress": "답함 {done}, 남음 {left}", "bad_type": "PNG, JPG, GIF, WebP, BMP 사진만 붙일 수 있습니다.",
         "bad_file": "파일을 읽지 못했습니다.",
