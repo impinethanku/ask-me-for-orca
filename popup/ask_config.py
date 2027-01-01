@@ -43,7 +43,7 @@ LABELS = {
         "room": "이 질문은 단톡방에서 답해 주세요", "room_open": "단톡방에서 확인해 주세요", "open_orca": "Orca 열기",
         "draft_gone": "파일이 옮겨졌거나 삭제됐습니다.",
         "terminal_closed": "질문한 터미널이 닫혀 있어 열 수 없습니다.",
-        "not_opened": "열지 못했습니다.",
+        "not_opened": "열기 실패",
         "pick_first": "선택지를 고르거나 답을 입력해 주세요.", "type_first": "답을 입력하거나 사진을 붙여 넣어 주세요.",
         "away_note": "{time} 동안 입력이 없으면 닫힙니다", "minutes": "{n}분", "seconds": "{n}초",
         "memo": "메모", "answer": "답", "paste": "사진은 Ctrl+V로 붙여 넣을 수 있습니다",

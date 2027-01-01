@@ -236,7 +236,7 @@ python3 ~/.ask-popup-orca/app/manage_hooks.py uninstall
 - **OpenCode 질문이 보이기만 하나요?** OpenCode가 2.5 이상인지 확인하고, **팝업에서 OpenCode 질문에 답하기**를 켠 다음 OpenCode를 다시 엽니다. Orca 밖 터미널에서 실행 중인 OpenCode는 이 설정을 켜야 팝업이 뜹니다.
 - **OpenCode에 답했는데 Orca 채팅에 'Cancelled'라고 나오나요?** 답은 제대로 전달됐습니다. OpenCode가 답을 받으면서 Orca의 질문 칸이 닫혔다는 표시입니다.
 - **플러그인을 껐는데도 팝업이 뜨나요?** 플러그인을 끈 뒤 몇 초 안에 Orca까지 끄면 그럴 수 있습니다. Orca를 다시 켜면 팝업이 멈춥니다.
-- **Windows에서 RivaTuner Statistics Server(RTSS)를 쓰나요?** RTSS의 화면 표시 기능 때문에 팝업이 뜬 지 몇 초 만에 화면이 꺼졌다가 단순한 창으로 바뀔 수 있습니다. RTSS에서 **Add**를 누르고 `C:\Program Files (x86)\Microsoft\EdgeWebView\Application\<버전>`에 있는 `msedgewebview2.exe`를 고른 다음, **Application detection level**을 **None**으로 바꿉니다. WebView2를 쓰는 다른 앱 창에도 RTSS 표시가 나오지 않습니다. 게임에는 영향이 없습니다.
+- **Windows에서 RivaTuner Statistics Server(RTSS)를 쓰나요?** RTSS의 화면 표시 기능 때문에 팝업이 뜬 지 몇 초 만에 꺼지고, 대신 간단한 창이 뜰 수 있습니다. RTSS에서 **Add**를 누르고 `C:\Program Files (x86)\Microsoft\EdgeWebView\Application\<버전>`에 있는 `msedgewebview2.exe`를 고른 다음, **Application detection level**을 **None**으로 바꿉니다. WebView2를 쓰는 다른 앱 창에도 RTSS 표시가 나오지 않습니다. 게임에는 영향이 없습니다.
 - 기록은 임시 폴더에 있는 `claude_ask_popup.log` 파일에 남습니다(Windows는 `%TEMP%`, 맥은 `$TMPDIR`, Linux는 `/tmp`).
 
 </details>
