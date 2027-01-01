@@ -69,7 +69,7 @@ const korean: typeof en = {
   whatsNew: '바뀐 점',
   openPage: '업데이트',
   updateNotice: '새 버전 알림',
-  updateNoticeHelp: '하루에 한 번 GitHub에서 새 버전을 확인합니다.',
+  updateNoticeHelp: '하루에 한 번 GitHub에서 새 버전이 있는지 확인합니다.',
   history: '최근 팝업',
   noneHelp: '팝업으로 뜬 질문이 여기에 나옵니다. 누르면 그 대화가 열립니다.',
   chatFailed: '대화를 열지 못했습니다',
