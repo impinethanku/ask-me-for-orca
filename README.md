@@ -78,6 +78,8 @@ On Linux under Wayland (through XWayland), Ask Me can't tell when you're away, s
 | **Open that chat in Orca** | Closes by itself after a moment, or stays open if you've started an answer. On Linux under Wayland it can also stay open when you come back from another app. | Waits in the chat |
 | **Run out of time** | Closes and saves what you typed | Waits in the chat |
 
+Closing with ×, `Esc` or **Answer in the app** discards what you typed.
+
 Several folded popups line up without covering each other.
 
 <img src="media/panel.png" alt="The Ask Me panel in Orca with five numbered parts: recent popups, settings, preview popup, the on and off switch, and open unsent answer">
