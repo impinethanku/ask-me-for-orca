@@ -53,7 +53,7 @@ LOST_X11_TEXT = {
           "so the next question may pop up normally. If it keeps failing, restart the computer. "
           "You can also answer in the chat. To stop this message, turn off the Ask Me plugin in Orca.",
     "ko": "XWayland가 응답하지 않아 Ask Me 팝업을 띄우지 못했습니다. 보통 저절로 돌아오니 다음 질문은 팝업으로 뜰 수 있습니다. "
-          "계속 안 되면 컴퓨터를 다시 시작하세요. 채팅에서 답해도 됩니다. "
+          "계속 팝업이 뜨지 않으면 컴퓨터를 다시 시작하세요. 채팅에서 답해도 됩니다. "
           "이 안내를 그만 보려면 Orca에서 Ask Me 플러그인을 끄세요.",
 }
 no_x11 = ""  # "xwayland" or "display" when the Linux window refused to open for lack of a screen.
@@ -1298,7 +1298,7 @@ def handle(session_id):
         again = board_resend()
         if again and not session.cancelled():
             sys.stderr.write(f"사용자가 보드에서 다시 보낸 답: {again}\n"
-                             f"앱에서도 보이게 이번 답장 첫 줄에 '> 보드 답: {again}'를 적고 시작할 것.")
+                             f"앱에서도 보이게 이번 답 첫 줄에 '> 보드 답: {again}'를 적고 시작할 것.")
             return 2
         text = data.get("last_assistant_message")
         if data.get("stop_hook_active") or not isinstance(text, str) or not is_question(text):
@@ -1351,7 +1351,7 @@ def handle(session_id):
         quote = "\n".join("> " + line for line in str(answer).splitlines())
         if config["LANGUAGE"] == "ko":
             sys.stderr.write(f"사용자가 {channel}에서 답함: {answer}\n"
-                             f"앱에서도 보이게 아래 인용으로 답장을 시작할 것.\n> {channel} 답:\n{quote}")
+                             f"앱에서도 보이게 아래 인용으로 답을 시작할 것.\n> {channel} 답:\n{quote}")
         else:
             channel = "board" if got.get("_board") else "popup"
             sys.stderr.write(f"The user answered in the {channel}: {answer}\n"
